@@ -1,0 +1,90 @@
+diff --git a/src/iio-sensor-proxy.c b/src/iio-sensor-proxy.c
+index 98f5525..4b30e11 100644
+--- a/src/iio-sensor-proxy.c
++++ b/src/iio-sensor-proxy.c
+@@ -1137,6 +1137,33 @@ termination_signal_handler (gpointer user_data)
+ 	return G_SOURCE_REMOVE;
+ }
+ 
++static gboolean
++rearm_claimed_sensors_signal_handler (gpointer user_data)
++{
++	SensorData *data = user_data;
++	guint i;
++
++	/* Qualcomm SSC streams can remain attached to their pre-suspend state
++	 * while the QRTR/libssc connection itself still looks healthy. Recreate
++	 * the active backend subscriptions without replacing this process or its
++	 * D-Bus name: clients such as Mutter keep their existing claims. */
++	for (i = 0; i < NUM_SENSOR_TYPES; i++) {
++		SensorDevice *sensor_device;
++
++		if (!driver_type_exists (data, i) ||
++		    g_hash_table_size (data->clients[i]) == 0)
++			continue;
++
++		sensor_device = DEVICE_FOR_TYPE (i);
++		g_debug ("Rearming claimed %s after resume",
++		         driver_type_to_str (i));
++		driver_set_polling (sensor_device, FALSE);
++		driver_set_polling (sensor_device, TRUE);
++	}
++
++	return G_SOURCE_CONTINUE;
++}
++
+ int main (int argc, char **argv)
+ {
+ 	SensorData *data;
+@@ -1178,6 +1205,8 @@ int main (int argc, char **argv)
+ 
+ 	g_unix_signal_add (SIGINT, (GSourceFunc) termination_signal_handler, data);
+ 	g_unix_signal_add (SIGTERM, (GSourceFunc) termination_signal_handler, data);
++	g_unix_signal_add (SIGUSR1,
++	                   (GSourceFunc) rearm_claimed_sensors_signal_handler, data);
+ 
+ 	g_main_loop_run (data->loop);
+	ret = data->ret;
+diff --git a/src/drv-ssc-accel.c b/src/drv-ssc-accel.c
+index f42e77e..d45b70e 100644
+--- a/src/drv-ssc-accel.c
++++ b/src/drv-ssc-accel.c
+@@ -113,13 +113,25 @@ ssc_accelerometer_set_polling (SensorDevice *sensor_device, gboolean state)
+ 	DrvData *drv_data = (DrvData *) sensor_device->priv;
+ 	g_autoptr(GError) error = NULL;
+ 
+-	if (!drv_data->sensor)
+-		return;
+-
+ 	if (state) {
+ 		if (drv_data->measurement_id)
+ 			return;
+ 
++		/* Recreate the libssc client whenever a stream is armed.  After
++		 * suspend the old object can remain callable while its underlying
++		 * QRTR subscription is stale, so close/open on that object never
++		 * produces another sample. */
++		g_clear_object (&drv_data->sensor);
++		drv_data->sensor = ssc_sensor_accelerometer_new_sync (NULL, &error);
++		if (!drv_data->sensor) {
++			g_warning ("Recreating SSC accelerometer sensor failed, retrying in 3s: %s",
++			           error ? error->message : "unknown error");
++			drv_data->retry_id = g_timeout_add_seconds (3,
++			                                                    ssc_accelerometer_retry_open,
++			                                                    sensor_device);
++			return;
++		}
++
+ 		/* Start listening for measurements */
+ 		drv_data->measurement_id = g_signal_connect (drv_data->sensor,
+ 					                     "measurement",
+@@ -143,6 +155,9 @@ ssc_accelerometer_set_polling (SensorDevice *sensor_device, gboolean state)
+ 	} else {
+ 		g_clear_handle_id (&drv_data->retry_id, g_source_remove);
+ 
++		if (!drv_data->sensor)
++			return;
++
+ 		if (!drv_data->measurement_id)
+ 			return;
+ 

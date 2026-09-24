@@ -1,0 +1,370 @@
+diff --git a/data/meson.build b/data/meson.build
+index 7f04c83..3ea0d4a 100644
+--- a/data/meson.build
++++ b/data/meson.build
+@@ -28,6 +28,7 @@ msgs = [
+   'sensor-rotationvector',
+   'sensor-gyroscope',
+   'sensor-hinge',
++  'sensor-posture',
+ ]
+ sources_gen = []
+ headers_gen = []
+diff --git a/data/ssc-sensor-posture.proto b/data/ssc-sensor-posture.proto
+new file mode 100644
+index 0000000..0cffcb1
+--- /dev/null
++++ b/data/ssc-sensor-posture.proto
+@@ -0,0 +1,8 @@
++/* Surface Duo 2 runtime posture event carried by Qualcomm SSC. */
++syntax = "proto2";
++
++message SscPostureEvent {
++	/* Runtime uses sns_std_sensor_event despite the recovered custom proto. */
++	repeated float state = 1;
++	required int32 accuracy = 2;
++}
+diff --git a/libssc.map b/libssc.map
+index caaaf13..43f789a 100644
+--- a/libssc.map
++++ b/libssc.map
+@@ -80,6 +80,16 @@ LIBSSC_0.4.0 {
+ 		ssc_sensor_hinge_close_finish;
+ 		ssc_sensor_hinge_close_sync;
+ 		ssc_sensor_hinge_get_type;
++		ssc_sensor_posture_new;
++		ssc_sensor_posture_new_finish;
++		ssc_sensor_posture_new_sync;
++		ssc_sensor_posture_open;
++		ssc_sensor_posture_open_finish;
++		ssc_sensor_posture_open_sync;
++		ssc_sensor_posture_close;
++		ssc_sensor_posture_close_finish;
++		ssc_sensor_posture_close_sync;
++		ssc_sensor_posture_get_type;
+ 		ssc_sensor_error_quark;
+ 	local:
+ 		*;
+diff --git a/src/libssc-sensor-posture.c b/src/libssc-sensor-posture.c
+new file mode 100644
+index 0000000..83de23a
+--- /dev/null
++++ b/src/libssc-sensor-posture.c
+@@ -0,0 +1,247 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Surface Duo 2 firmware posture sensor support. */
++
++#include "libssc-client-private.h"
++#include "libssc-common-private.h"
++#include "libssc-sensor-posture.h"
++#include "ssc-sensor-posture.pb-c.h"
++
++#include <math.h>
++
++#define SSC_MSG_REPORT_POSTURE 1025
++
++enum {
++	SIGNAL_MEASUREMENT,
++	N_SIGNALS
++};
++static guint signals[N_SIGNALS];
++
++typedef struct _SSCSensorPosturePrivate {
++	guint report_id;
++} SSCSensorPosturePrivate;
++
++typedef struct {
++	SSCSensorPosture *sensor;
++	gint state;
++} SignalContext;
++
++G_DEFINE_TYPE_WITH_CODE (SSCSensorPosture, ssc_sensor_posture, SSC_TYPE_SENSOR,
++			 G_ADD_PRIVATE (SSCSensorPosture))
++
++static void
++signal_context_free (SignalContext *ctx)
++{
++	g_slice_free (SignalContext, ctx);
++}
++
++static gboolean
++emit_signal (gpointer user_data)
++{
++	SignalContext *ctx = user_data;
++
++	g_signal_emit (ctx->sensor, signals[SIGNAL_MEASUREMENT], 0, ctx->state);
++	return G_SOURCE_REMOVE;
++}
++
++static void
++report_received (SSCClient *client, guint32 msg_id, guint64 uid_high,
++		 guint64 uid_low, GArray *buf, gpointer user_data)
++{
++	SSCSensorPosture *sensor = SSC_SENSOR_POSTURE (user_data);
++	SscPostureEvent *msg;
++	SignalContext *ctx;
++	guint64 sensor_uid_low;
++	guint64 sensor_uid_high;
++
++	g_object_get (SSC_SENSOR (sensor),
++		      SSC_SENSOR_UID_HIGH, &sensor_uid_high,
++		      SSC_SENSOR_UID_LOW, &sensor_uid_low,
++		      NULL);
++
++	if (sensor_uid_high != uid_high || sensor_uid_low != uid_low ||
++	    msg_id != SSC_MSG_REPORT_POSTURE)
++		return;
++
++	msg = ssc_posture_event__unpack (NULL, buf->len,
++					(const uint8_t *)buf->data);
++	if (!msg) {
++		g_warning ("Failed to unpack posture event");
++		return;
++	}
++
++	if (msg->n_state >= 1 && isfinite (msg->state[0]) &&
++	    msg->state[0] >= -1.0 && msg->state[0] <= 99.0) {
++		ctx = g_slice_new0 (SignalContext);
++		ctx->sensor = sensor;
++		ctx->state = lroundf (msg->state[0]);
++		g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, emit_signal, ctx,
++				 (GDestroyNotify)signal_context_free);
++	}
++	ssc_posture_event__free_unpacked (msg, NULL);
++}
++
++static void
++posture_close_ready (SSCSensor *sensor, GAsyncResult *result,
++		     gpointer user_data)
++{
++	GTask *task = G_TASK (user_data);
++	g_autoptr (GError) error = NULL;
++
++	if (!SSC_SENSOR_CLASS (ssc_sensor_posture_parent_class)->close_finish (
++			sensor, result, &error)) {
++		g_task_return_error (task, g_steal_pointer (&error));
++		g_object_unref (task);
++		return;
++	}
++	g_task_return_boolean (task, TRUE);
++	g_object_unref (task);
++}
++
++gboolean
++ssc_sensor_posture_close_finish (SSCSensorPosture *self, GAsyncResult *result,
++				 GError **error)
++{
++	return g_task_propagate_boolean (G_TASK (result), error);
++}
++
++void
++ssc_sensor_posture_close (SSCSensorPosture *self, GCancellable *cancellable,
++			  GAsyncReadyCallback callback, gpointer user_data)
++{
++	SSCSensorPosturePrivate *priv;
++	SSCClient *client = NULL;
++	GTask *task;
++
++	task = g_task_new (self, cancellable, callback, user_data);
++	priv = ssc_sensor_posture_get_instance_private (self);
++	g_object_get (SSC_SENSOR (self), SSC_SENSOR_CLIENT, &client, NULL);
++	if (priv->report_id) {
++		g_signal_handler_disconnect (client, priv->report_id);
++		priv->report_id = 0;
++	}
++	SSC_SENSOR_CLASS (ssc_sensor_posture_parent_class)->close (
++		SSC_SENSOR (self), cancellable,
++		(GAsyncReadyCallback)posture_close_ready, task);
++}
++
++gboolean
++ssc_sensor_posture_close_sync (SSCSensorPosture *self,
++			       GCancellable *cancellable, GError **error)
++{
++	SyncContext ctx;
++	gboolean success;
++
++	ssc_common_init_sync_context (&ctx);
++	ssc_sensor_posture_close (self, cancellable,
++			  ssc_common_callback_sync_context, &ctx);
++	ssc_common_wait_sync_context (&ctx);
++	success = ssc_sensor_posture_close_finish (self, ctx.result, error);
++	ssc_common_clear_sync_context (&ctx);
++	return success;
++}
++
++static void
++posture_open_ready (SSCSensor *sensor, GAsyncResult *result,
++		    gpointer user_data)
++{
++	GTask *task = G_TASK (user_data);
++	g_autoptr (GError) error = NULL;
++
++	if (!SSC_SENSOR_CLASS (ssc_sensor_posture_parent_class)->open_finish (
++			sensor, result, &error)) {
++		g_task_return_error (task, g_steal_pointer (&error));
++		g_object_unref (task);
++		return;
++	}
++	g_task_return_boolean (task, TRUE);
++	g_object_unref (task);
++}
++
++gboolean
++ssc_sensor_posture_open_finish (SSCSensorPosture *self, GAsyncResult *result,
++				GError **error)
++{
++	return g_task_propagate_boolean (G_TASK (result), error);
++}
++
++void
++ssc_sensor_posture_open (SSCSensorPosture *self, GCancellable *cancellable,
++			 GAsyncReadyCallback callback, gpointer user_data)
++{
++	SSCSensorPosturePrivate *priv;
++	SSCClient *client = NULL;
++	GTask *task;
++
++	task = g_task_new (self, cancellable, callback, user_data);
++	priv = ssc_sensor_posture_get_instance_private (self);
++	g_object_get (SSC_SENSOR (self), SSC_SENSOR_CLIENT, &client, NULL);
++	priv->report_id = g_signal_connect (client, "report",
++					    G_CALLBACK (report_received), self);
++	SSC_SENSOR_CLASS (ssc_sensor_posture_parent_class)->open (
++		SSC_SENSOR (self), cancellable,
++		(GAsyncReadyCallback)posture_open_ready, task);
++}
++
++gboolean
++ssc_sensor_posture_open_sync (SSCSensorPosture *self,
++			      GCancellable *cancellable, GError **error)
++{
++	SyncContext ctx;
++	gboolean success;
++
++	ssc_common_init_sync_context (&ctx);
++	ssc_sensor_posture_open (self, cancellable,
++			 ssc_common_callback_sync_context, &ctx);
++	ssc_common_wait_sync_context (&ctx);
++	success = ssc_sensor_posture_open_finish (self, ctx.result, error);
++	ssc_common_clear_sync_context (&ctx);
++	return success;
++}
++
++static void
++ssc_sensor_posture_class_init (SSCSensorPostureClass *klass)
++{
++	signals[SIGNAL_MEASUREMENT] = g_signal_new (
++		"measurement", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_FIRST,
++		0, NULL, NULL, NULL, G_TYPE_NONE, 1, G_TYPE_INT);
++}
++
++static void
++ssc_sensor_posture_init (SSCSensorPosture *self)
++{
++}
++
++SSCSensorPosture *
++ssc_sensor_posture_new_finish (GAsyncResult *result, GError **error)
++{
++	GObject *source = g_async_result_get_source_object (result);
++	GObject *sensor = g_async_initable_new_finish (
++		G_ASYNC_INITABLE (source), result, error);
++
++	g_object_unref (source);
++	return sensor ? SSC_SENSOR_POSTURE (sensor) : NULL;
++}
++
++void
++ssc_sensor_posture_new (GCancellable *cancellable,
++			GAsyncReadyCallback callback, gpointer user_data)
++{
++	g_async_initable_new_async (
++		SSC_TYPE_SENSOR_POSTURE, G_PRIORITY_DEFAULT, cancellable,
++		callback, user_data, SSC_SENSOR_DATA_TYPE, "posture", NULL);
++}
++
++SSCSensorPosture *
++ssc_sensor_posture_new_sync (GCancellable *cancellable, GError **error)
++{
++	SyncContext ctx;
++	SSCSensorPosture *self;
++
++	ssc_common_init_sync_context (&ctx);
++	ssc_sensor_posture_new (cancellable,
++				ssc_common_callback_sync_context, &ctx);
++	ssc_common_wait_sync_context (&ctx);
++	self = ssc_sensor_posture_new_finish (ctx.result, error);
++	ssc_common_clear_sync_context (&ctx);
++	return self;
++}
+diff --git a/src/libssc-sensor-posture.h b/src/libssc-sensor-posture.h
+new file mode 100644
+index 0000000..f614093
+--- /dev/null
++++ b/src/libssc-sensor-posture.h
+@@ -0,0 +1,33 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#ifndef _LIBSSC_SENSOR_POSTURE_H_
++#define _LIBSSC_SENSOR_POSTURE_H_
++
++#include <gio/gio.h>
++#include <glib.h>
++#include "libssc-sensor.h"
++
++#define SSC_TYPE_SENSOR_POSTURE (ssc_sensor_posture_get_type())
++
++typedef struct _SSCSensorPosture {
++	SSCSensor parent;
++} SSCSensorPosture;
++
++G_DECLARE_FINAL_TYPE (SSCSensorPosture, ssc_sensor_posture, SSC,
++		      SENSOR_POSTURE, SSCSensor);
++
++void ssc_sensor_posture_new (GCancellable *, GAsyncReadyCallback, gpointer);
++SSCSensorPosture *ssc_sensor_posture_new_finish (GAsyncResult *, GError **);
++SSCSensorPosture *ssc_sensor_posture_new_sync (GCancellable *, GError **);
++void ssc_sensor_posture_open (SSCSensorPosture *, GCancellable *,
++			     GAsyncReadyCallback, gpointer);
++gboolean ssc_sensor_posture_open_finish (SSCSensorPosture *, GAsyncResult *,
++					GError **);
++gboolean ssc_sensor_posture_open_sync (SSCSensorPosture *, GCancellable *,
++				       GError **);
++void ssc_sensor_posture_close (SSCSensorPosture *, GCancellable *,
++			      GAsyncReadyCallback, gpointer);
++gboolean ssc_sensor_posture_close_finish (SSCSensorPosture *, GAsyncResult *,
++					 GError **);
++gboolean ssc_sensor_posture_close_sync (SSCSensorPosture *, GCancellable *,
++					GError **);
++#endif
+diff --git a/src/libssc.h b/src/libssc.h
+index cb85af1..ab3a3d2 100644
+--- a/src/libssc.h
++++ b/src/libssc.h
+@@ -26,5 +26,6 @@
+ #include <libssc-sensor-proximity.h>
+ #include <libssc-sensor-gyroscope.h>
+ #include <libssc-sensor-hinge.h>
++#include <libssc-sensor-posture.h>
+ 
+ #endif /* _LIBSSC_H_ */
+diff --git a/src/meson.build b/src/meson.build
+index 23051c1..b938d42 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -36,6 +36,7 @@ headers += files(
+   'libssc-sensor-compass.h',
+   'libssc-sensor-gyroscope.h',
+   'libssc-sensor-hinge.h',
++  'libssc-sensor-posture.h',
+ )
+ 
+ install_headers(
+@@ -54,6 +55,7 @@ sources += files(
+   'libssc-sensor-compass.c',
+   'libssc-sensor-gyroscope.c',
+   'libssc-sensor-hinge.c',
++  'libssc-sensor-posture.c',
+ )
+ 
+ cli_sources = files(

@@ -1,0 +1,7 @@
+# The device-specific service pre-arms reverse FastRPC before starting SLPI.
+# Keep the generic listeners disabled so only one sensor-PD server attaches.
+enable surface-duo2-slpi.service
+disable hexagonrpcd-sdsp.service
+disable hexagonrpcd-adsp-sensorspd.service
+enable ssc-hinge-iio.service
+enable iptsd-duo2@.service left right pen

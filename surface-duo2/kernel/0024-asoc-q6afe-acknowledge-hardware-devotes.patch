@@ -1,0 +1,49 @@
+Subject: [PATCH] ASoC: q6afe: wait for and trace firmware hardware devotes
+
+Diagnostic follow-up to the vote handle fix. Serialize devotes through the
+existing AFE transaction lock and wait for the basic response. Report success
+only when firmware acknowledges it, not merely when APR accepts the packet.
+Temporary informational logs record the vote handle and acknowledged releases.
+
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -983,6 +983,10 @@
+ 				res->opcode, res->status);
+ 		}
+ 		switch (res->opcode) {
++		case AFE_CMD_REMOTE_LPASS_CORE_HW_DEVOTE_REQUEST:
++			afe->result = *res;
++			wake_up(&afe->wait);
++			break;
+ 		case AFE_PORT_CMD_SET_PARAM_V2:
+ 		case AFE_PORT_CMD_DEVICE_STOP:
+ 		case AFE_PORT_CMD_DEVICE_START:
+@@ -1866,9 +1870,13 @@
+ 	vote_cfg->hw_block_id = hw_block_id;
+ 	vote_cfg->client_handle = client_handle;
+ 
+-	ret = apr_send_pkt(afe->apr, pkt);
+-	if (ret < 0)
++	ret = afe_apr_send_pkt(afe, pkt, NULL,
++			       AFE_CMD_REMOTE_LPASS_CORE_HW_DEVOTE_REQUEST);
++	if (ret)
+ 		dev_err(afe->dev, "AFE failed to unvote (%d)\n", hw_block_id);
++	else
++		dev_info(afe->dev, "LPASS unvote acknowledged: block=%u handle=%#x\n",
++			 hw_block_id, client_handle);
+ 
+ 	return ret;
+ }
+@@ -1906,8 +1914,11 @@
+ 			       AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST);
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE failed to vote (%d)\n", hw_block_id);
+-	else
++	else {
+ 		*client_handle = afe->vote_result;
++		dev_info(afe->dev, "LPASS vote granted: block=%u handle=%#x\n",
++			 hw_block_id, *client_handle);
++	}
+ 
+ 	return ret;
+ }

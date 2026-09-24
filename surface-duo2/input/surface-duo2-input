@@ -1,0 +1,54 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Select the Duo 2 D6 hidraw node without relying on enumeration order."""
+import argparse
+import os
+from pathlib import Path
+
+
+def is_d6(node, sysroot=Path("/sys/class/hidraw")):
+    name = Path(node).name
+    if not name.startswith("hidraw") or not name[6:].isdigit():
+        return False
+    try:
+        values = dict(line.split("=", 1) for line in
+                      (sysroot / name / "device/uevent").read_text().splitlines() if "=" in line)
+        bus, vendor, product = values["HID_ID"].split(":")
+        return int(vendor, 16) == 0x045e and int(product, 16) == 0x0c1d
+    except (OSError, KeyError, ValueError):
+        return False
+
+
+def select_node(sysroot=Path("/sys/class/hidraw"), devroot=Path("/dev")):
+    matches = [devroot / path.name for path in sorted(sysroot.glob("hidraw*"))
+               if is_d6(path.name, sysroot)]
+    if len(matches) != 1:
+        raise ValueError(f"Expected exactly one D6 device, found {len(matches)}")
+    return matches[0]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_mutually_exclusive_group(required=True)
+    actions.add_argument("--panel", choices=("left", "right", "pen"))
+    actions.add_argument("--allow-generic", metavar="DEVICE")
+    args = parser.parse_args()
+    if args.allow_generic:
+        # ExecCondition exit 1 skips only the D6 generic worker. Other IPTS
+        # devices retain the upstream service behavior.
+        raise SystemExit(1 if is_d6(args.allow_generic) else 0)
+    try:
+        compatible = Path("/sys/firmware/devicetree/base/compatible").read_bytes().split(b"\0")
+        if b"microsoft,surface-duo2" not in compatible:
+            raise ValueError("Not a Surface Duo 2")
+        node = select_node()
+        if not node.is_char_device():
+            raise ValueError(f"Missing character device: {node}")
+        os.environ["IPTSD_D6_PANEL"] = args.panel
+        os.execv("/usr/bin/iptsd", ["iptsd", str(node)])
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"Duo 2 input startup failed: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

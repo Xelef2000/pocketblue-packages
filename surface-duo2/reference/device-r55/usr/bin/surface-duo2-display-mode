@@ -1,0 +1,88 @@
+#!/bin/sh
+
+set -eu
+
+left_topology=/sys/bus/mipi-dsi/devices/ae94000.dsi.0/topology_enabled
+right_topology=/sys/bus/mipi-dsi/devices/ae96000.dsi.0/topology_enabled
+state_file=/run/surface-duo2-display-mode
+lock_dir=/run/surface-duo2-display-mode.lock
+
+set_topology() {
+	path=$1
+	value=$2
+
+	# A topology write generates a DRM hotplug/modeset cycle even when the
+	# value is unchanged.  Avoid redundant cycles: closely spaced cycles can
+	# leave both command-mode DSI pipelines waiting forever for frame-done.
+	if [ "$(cat "$path")" -ne "$value" ]; then
+		printf '%s\n' "$value" > "$path"
+	fi
+}
+
+get_mode() {
+	left_enabled=$(cat "$left_topology")
+	right_enabled=$(cat "$right_topology")
+
+	if [ "$left_enabled" -eq 1 ] && [ "$right_enabled" -eq 1 ]; then
+		echo both
+	elif [ "$left_enabled" -eq 1 ]; then
+		echo left
+	elif [ "$right_enabled" -eq 1 ]; then
+		echo right
+	else
+		echo off
+	fi
+}
+
+case "${1:-status}" in
+	query|status)
+		get_mode
+		;;
+	both|left|right)
+		if [ "$(id -u)" -ne 0 ]; then
+			echo "surface-duo2-display-mode: must be run as root" >&2
+			exit 1
+		fi
+		if ! mkdir "$lock_dir" 2>/dev/null; then
+			echo "surface-duo2-display-mode: another switch is in progress" >&2
+			exit 1
+		fi
+		trap 'rmdir "$lock_dir"' EXIT HUP INT TERM
+
+		# Enable the destination panel before removing the current topology.
+		case "$1" in
+			both)
+				set_topology "$left_topology" 1
+				set_topology "$right_topology" 1
+				;;
+			left)
+				set_topology "$left_topology" 1
+				set_topology "$right_topology" 0
+				;;
+			right)
+				set_topology "$right_topology" 1
+				set_topology "$left_topology" 0
+				;;
+		esac
+
+		# Publish the destination mode before recreating the virtual devices.
+		# Their udev rules query this file for the output association and
+		# calibration matrix, so writing it afterwards made input lag one
+		# topology transition.
+		printf '%s\n' "$1" > "$state_file"
+
+		# Recreate the virtual devices so libinput reads the mode-dependent
+		# properties. Deliberate topology stress can exceed systemd's normal
+		# service start limit; clear only these explicitly requested restarts
+		# without weakening the units' automatic crash-loop protection.
+		sleep 1
+		systemctl reset-failed iptsd-duo2@left.service \
+			iptsd-duo2@right.service iptsd-duo2@pen.service
+		systemctl restart iptsd-duo2@left.service \
+			iptsd-duo2@right.service iptsd-duo2@pen.service
+		;;
+	*)
+		echo "usage: surface-duo2-display-mode [status|both|left|right]" >&2
+		exit 2
+		;;
+esac

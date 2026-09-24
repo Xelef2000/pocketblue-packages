@@ -1,0 +1,64 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] dft: trial previous-group MPP2 horizontal boundary positions
+
+Keep Type6 event cadence. Use Type7 only at a matching truncated horizontal
+boundary, one group later, with fresh-group and lift-reset guards. Keep
+primary coordinates for tilt calculation and all non-boundary cases.
+
+--- a/src/core/generic/dft.hpp
++++ b/src/core/generic/dft.hpp
+@@ -7,5 +7,6 @@
+ #include "device.hpp"
+ #include "d6-edge-filter.hpp"
++#include "d6-mpp2-boundary.hpp"
+ 
+ #include <common/casts.hpp>
+ #include <ipts/metadata.hpp>
+@@ -27,5 +28,6 @@
+ 	DeviceInfo m_info;
+ 	D6EdgeFilter m_d6_edge_filter;
++	D6Mpp2Boundary m_d6_mpp2_boundary;
+ 
+ 	// The current state of the DFT stylus.
+ 	ipts::samples::Stylus m_stylus;
+@@ -247,5 +249,6 @@
+ 				(row.real[3] == 0 && row.imag[3] == 0) ||
+ 				(row.real[5] == 0 && row.imag[5] == 0);
++			x = m_d6_mpp2_boundary.select(x, truncated, row.first, dft.group);
+ 			x = m_d6_edge_filter.update(x, truncated, row.first, dft.group);
+ 		}
+ 
+@@ -369,5 +372,25 @@
+ 	void handle_position_mpp_2(const ipts::samples::DftWindow &dft)
+ 	{
++		if (m_info.vendor == 0x045e && m_info.product == 0x0c1d && m_info.meta) {
++			m_d6_mpp2_boundary.reset();
++			if (m_stylus.proximity && !dft.x.empty() && !dft.y.empty() &&
++			    m_info.meta->columns > 0 &&
++			    dft.x[0].magnitude > m_config.dft_position_min_mag &&
++			    dft.y[0].magnitude > m_config.dft_position_min_mag) {
++				const auto &row = dft.y[0];
++				const bool truncated =
++					(row.real[3] == 0 && row.imag[3] == 0) ||
++					(row.real[5] == 0 && row.imag[5] == 0);
++				if (truncated && std::isfinite(this->interpolate_position(dft.x[0]))) {
++					f64 x = (this->interpolate_position(row, true) + 0.5) /
++					        (m_info.meta->columns * 2);
++					if (m_config.invert_x)
++						x = 1 - x;
++					m_d6_mpp2_boundary.capture(dft.group, m_group, row.first, x);
++				}
++			}
++		}
++
+ 		// Clearing the state in case we can't determine it.
+ 		m_mppv2_in_contact = std::nullopt;
+ 
+@@ -525,6 +552,7 @@
+ 	void lift()
+ 	{
+ 		m_d6_edge_filter.reset();
++		m_d6_mpp2_boundary.reset();
+ 		m_stylus.proximity = false;
+ 		m_stylus.contact = false;
+ 		m_stylus.button = false;

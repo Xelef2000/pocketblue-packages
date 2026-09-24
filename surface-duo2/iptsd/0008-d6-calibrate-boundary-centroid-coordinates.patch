@@ -1,0 +1,84 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] d6: calibrate boundary centroid coordinates
+
+Map the stable boundary-centroid output to physical panel coordinates using
+the repeated top-grid measurements.  Interior knots remain close to identity;
+the larger corrections are confined to the sensor margins.
+---
+ src/core/generic/application.hpp | 44 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 44 insertions(+)
+
+diff --git a/src/core/generic/application.hpp b/src/core/generic/application.hpp
+index b6b0338..8d12097 100644
+--- a/src/core/generic/application.hpp
++++ b/src/core/generic/application.hpp
+@@ -20,6 +20,8 @@
+ 
+ #include <spdlog/spdlog.h>
+ 
++#include <algorithm>
++#include <array>
+ #include <cstdlib>
+ #include <functional>
+ #include <utility>
+@@ -145,6 +147,45 @@ protected:
+ 	virtual void on_button(const ipts::samples::Button & /* unused */) {};
+ 
+ private:
++	template <usize N>
++	[[nodiscard]] static f64 calibrate_d6_axis(
++		const f64 value, const std::array<std::pair<f64, f64>, N> &curve)
++	{
++		const f64 input = std::clamp(value, 0.0, 1.0);
++
++		for (usize i = 1; i < curve.size(); i++) {
++			if (input > curve[i].first)
++				continue;
++
++			const auto &[x0, y0] = curve[i - 1];
++			const auto &[x1, y1] = curve[i];
++			const f64 position = (input - x0) / (x1 - x0);
++			return y0 + position * (y1 - y0);
++		}
++
++		return 1.0;
++	}
++
++	static void calibrate_d6_position(Vector2<f64> &mean)
++	{
++		static constexpr std::array x_curve {
++			std::pair {0.000, 0.000}, std::pair {0.025, 0.050},
++			std::pair {0.170, 0.200}, std::pair {0.480, 0.500},
++			std::pair {0.800, 0.800}, std::pair {0.916, 0.900},
++			std::pair {0.968, 0.950}, std::pair {0.975, 0.985},
++			std::pair {1.000, 1.000},
++		};
++		static constexpr std::array y_curve {
++			std::pair {0.000, 0.000}, std::pair {0.017, 0.025},
++			std::pair {0.030, 0.050}, std::pair {0.065, 0.075},
++			std::pair {0.095, 0.100}, std::pair {0.145, 0.150},
++			std::pair {1.000, 1.000},
++		};
++
++		mean.x() = calibrate_d6_axis(mean.x(), x_curve);
++		mean.y() = calibrate_d6_axis(mean.y(), y_curve);
++	}
++
+ 	/*!
+ 	 * Runs contact detection on an IPTS heatmap.
+ 	 *
+@@ -168,9 +209,11 @@ private:
+ 		/* D6 reports the two panel axes in heatmap order instead of physical
+ 		 * portrait-panel order. Swap positions after contact detection; changing
+ 		 * the heatmap dimensions also changes the detector geometry. */
+ 		if (std::getenv("IPTSD_D6_PANEL") != nullptr) {
+-			for (contacts::Contact<f64> &contact : m_contacts)
++			for (contacts::Contact<f64> &contact : m_contacts) {
+ 				std::swap(contact.mean.x(), contact.mean.y());
++				calibrate_d6_position(contact.mean);
++			}
+ 		}
+ 
+ 		// Invert contact coordinates if neccessary
+-- 
+2.51.0

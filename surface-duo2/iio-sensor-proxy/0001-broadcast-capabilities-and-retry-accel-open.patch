@@ -1,0 +1,278 @@
+diff --git a/src/drv-ssc-accel.c b/src/drv-ssc-accel.c
+index 4130657..b30588c 100644
+--- a/src/drv-ssc-accel.c
++++ b/src/drv-ssc-accel.c
+@@ -22,6 +22,7 @@
+ typedef struct DrvData {
+ 	SSCSensorAccelerometer *sensor;
+ 	gulong measurement_id;
++	guint retry_id;
+ 	AccelVec3 *mount_matrix;
+ 	AccelLocation location;
+ 	AccelScale scale;
+@@ -84,7 +85,8 @@ ssc_accelerometer_open (GUdevDevice *device)
+ 	drv_data = (DrvData *) sensor_device->priv;
+ 	drv_data->sensor = ssc_sensor_accelerometer_new_sync (NULL, &error);
+ 	if (!drv_data->sensor)
+-		g_warning ("Creating SSC accelerometer sensor failed: %s", error->message);
++		g_warning ("Creating SSC accelerometer sensor failed: %s",
++		           error ? error->message : "unknown error");
+ 	else
+ 		g_object_get (drv_data->sensor,
+ 		              SSC_SENSOR_NAME, &sensor_device->name,
+@@ -98,11 +100,29 @@ ssc_accelerometer_open (GUdevDevice *device)
+ 	return sensor_device;
+ }
+ 
++static void ssc_accelerometer_set_polling (SensorDevice *sensor_device, gboolean state);
++
++static gboolean
++ssc_accelerometer_retry_open (gpointer user_data)
++{
++	SensorDevice *sensor_device = user_data;
++	DrvData *drv_data = (DrvData *) sensor_device->priv;
++
++	drv_data->retry_id = 0;
++	ssc_accelerometer_set_polling (sensor_device, TRUE);
++
++	return G_SOURCE_REMOVE;
++}
++
+ static void
+ ssc_accelerometer_set_polling (SensorDevice *sensor_device, gboolean state)
+ {
+ 	DrvData *drv_data = (DrvData *) sensor_device->priv;
+ 	g_autoptr(GError) error = NULL;
++
++	if (!drv_data->sensor)
++		return;
++
+ 	if (state) {
+ 		if (drv_data->measurement_id)
+ 			return;
+@@ -114,10 +134,22 @@ ssc_accelerometer_set_polling (SensorDevice *sensor_device, gboolean state)
+ 							     sensor_device);
+ 		/* Enable sensor */
+ 		if (!ssc_sensor_accelerometer_open_sync (drv_data->sensor, NULL, &error)) {
+-			g_warning ("Opening SSC accelerometer sensor failed: %s", error->message);
++			g_warning ("Opening SSC accelerometer sensor failed, retrying in 3s: %s",
++				   error ? error->message : "unknown error");
++
++			/* The sensor DSP sometimes ignores an enable request but
++			 * accepts a later one. Undo the signal connection so the
++			 * retry is not a silent no-op, then try again. */
++			g_clear_signal_handler (&drv_data->measurement_id, drv_data->sensor);
++			if (!drv_data->retry_id)
++				drv_data->retry_id = g_timeout_add_seconds (3,
++									    ssc_accelerometer_retry_open,
++									    sensor_device);
+ 			return;
+ 		}
+ 	} else {
++		g_clear_handle_id (&drv_data->retry_id, g_source_remove);
++
+ 		if (!drv_data->measurement_id)
+ 			return;
+ 
+@@ -126,7 +158,8 @@ ssc_accelerometer_set_polling (SensorDevice *sensor_device, gboolean state)
+ 
+ 		/* Disable sensor */
+ 		if (!ssc_sensor_accelerometer_close_sync (drv_data->sensor, NULL, &error))
+-			g_warning ("Closing SSC accelerometer sensor failed: %s", error->message);
++			g_warning ("Closing SSC accelerometer sensor failed: %s",
++				   error ? error->message : "unknown error");
+ 	}
+ }
+ 
+@@ -136,6 +169,7 @@ ssc_accelerometer_close (SensorDevice *sensor_device)
+ 	g_autoptr(GError) error = NULL;
+ 	DrvData *drv_data = (DrvData *) sensor_device->priv;
+ 
++	g_clear_handle_id (&drv_data->retry_id, g_source_remove);
+ 	g_clear_object (&drv_data->sensor);
+ 	g_clear_pointer (&drv_data->mount_matrix, g_free);
+ 	g_clear_pointer (&sensor_device->priv, g_free);
+diff --git a/src/iio-sensor-proxy.c b/src/iio-sensor-proxy.c
+index 9c7e8cd..98f5525 100644
+--- a/src/iio-sensor-proxy.c
++++ b/src/iio-sensor-proxy.c
+@@ -245,17 +245,12 @@ send_dbus_event_for_client (SensorData     *data,
+ 	g_variant_builder_init (&props_builder, G_VARIANT_TYPE ("a{sv}"));
+ 
+ 	if (mask & PROP_HAS_ACCELEROMETER) {
+-		gboolean has_accel;
+-
+-		has_accel = driver_type_exists (data, DRIVER_TYPE_ACCEL);
+-		g_variant_builder_add (&props_builder, "{sv}", "HasAccelerometer",
+-				       g_variant_new_boolean (has_accel));
+-
+-		/* Send the orientation when the device appears */
+-		if (has_accel) {
++		/* HasAccelerometer is broadcast to all clients; here only send the
++		 * current value to claimants when the device appears. */
++		if (driver_type_exists (data, DRIVER_TYPE_ACCEL)) {
+ 			mask |= PROP_ACCELEROMETER_ORIENTATION;
+ 			mask |= PROP_ACCELEROMETER_TILT;
+-                } else {
++		} else {
+ 			data->previous_orientation = ORIENTATION_UNDEFINED;
+ 			data->previous_tilt = TILT_UNDEFINED;
+ 		}
+@@ -272,14 +267,8 @@ send_dbus_event_for_client (SensorData     *data,
+ 	}
+ 
+ 	if (mask & PROP_HAS_AMBIENT_LIGHT) {
+-		gboolean has_als;
+-
+-		has_als = driver_type_exists (data, DRIVER_TYPE_LIGHT);
+-		g_variant_builder_add (&props_builder, "{sv}", "HasAmbientLight",
+-				       g_variant_new_boolean (has_als));
+-
+-		/* Send the light level when the device appears */
+-		if (has_als)
++		/* HasAmbientLight is broadcast; send the value on appearance. */
++		if (driver_type_exists (data, DRIVER_TYPE_LIGHT))
+ 			mask |= PROP_LIGHT_LEVEL;
+ 	}
+ 
+@@ -291,14 +280,8 @@ send_dbus_event_for_client (SensorData     *data,
+ 	}
+ 
+ 	if (mask & PROP_HAS_COMPASS) {
+-		gboolean has_compass;
+-
+-		has_compass = driver_type_exists (data, DRIVER_TYPE_COMPASS);
+-		g_variant_builder_add (&props_builder, "{sv}", "HasCompass",
+-				       g_variant_new_boolean (has_compass));
+-
+-		/* Send the heading when the device appears */
+-		if (has_compass)
++		/* HasCompass is broadcast; send the value on appearance. */
++		if (driver_type_exists (data, DRIVER_TYPE_COMPASS))
+ 			mask |= PROP_COMPASS_HEADING;
+ 	}
+ 
+@@ -308,14 +291,8 @@ send_dbus_event_for_client (SensorData     *data,
+ 	}
+ 
+ 	if (mask & PROP_HAS_PROXIMITY) {
+-		gboolean has_proximity;
+-
+-		has_proximity = driver_type_exists (data, DRIVER_TYPE_PROXIMITY);
+-		g_variant_builder_add (&props_builder, "{sv}", "HasProximity",
+-				       g_variant_new_boolean (has_proximity));
+-
+-		/* Send proximity information when the device appears */
+-		if (has_proximity)
++		/* HasProximity is broadcast; send the value on appearance. */
++		if (driver_type_exists (data, DRIVER_TYPE_PROXIMITY))
+ 			mask |= PROP_PROXIMITY_NEAR;
+ 	}
+ 
+@@ -324,8 +301,17 @@ send_dbus_event_for_client (SensorData     *data,
+ 				       g_variant_new_boolean (data->previous_prox_near));
+ 	}
+ 
++	g_autoptr(GVariant) changed_props =
++		g_variant_ref_sink (g_variant_builder_end (&props_builder));
++
++	/* With the Has* properties broadcast separately, a change that only
++	 * carried capability bits (e.g. a sensor being removed) leaves nothing
++	 * to send directly to this client. Don't emit an empty signal. */
++	if (g_variant_n_children (changed_props) == 0)
++		return;
++
+ 	props_changed = g_variant_new ("(s@a{sv}@as)", (mask & PROP_ALL) ? SENSOR_PROXY_IFACE_NAME : SENSOR_PROXY_COMPASS_IFACE_NAME,
+-				       g_variant_builder_end (&props_builder),
++				       changed_props,
+ 				       g_variant_new_strv (NULL, 0));
+ 
+ 	g_dbus_connection_emit_signal (data->connection,
+@@ -336,6 +322,60 @@ send_dbus_event_for_client (SensorData     *data,
+ 				       props_changed, NULL);
+ }
+ 
++/*
++ * PropertiesChanged is otherwise only delivered to clients that have claimed
++ * a sensor: send_dbus_event() iterates the per-sensor claim tables and directs
++ * the signal at each claimant. A client that merely watches the bus - for
++ * example a compositor's orientation manager, which only claims the
++ * accelerometer once it already believes one exists - is therefore never told
++ * when a sensor appears or disappears. On backends where a sensor shows up
++ * some time after startup (e.g. the SSC/QMI backend, where discovery can take
++ * tens of seconds) such a client never learns about it at all.
++ *
++ * Broadcast the capability booleans (Has*), which are neither sensitive nor
++ * high frequency, to every client so bus watchers see them too. The
++ * measurement properties stay directed at claimants as before.
++ */
++static void
++send_capabilities_broadcast (SensorData     *data,
++			     PropertiesMask  mask)
++{
++	GVariantBuilder props_builder;
++	GVariant *props_changed;
++	gboolean is_compass = (mask & PROP_ALL_COMPASS) != 0;
++
++	if (!(mask & (PROP_HAS_ACCELEROMETER | PROP_HAS_AMBIENT_LIGHT |
++		      PROP_HAS_COMPASS | PROP_HAS_PROXIMITY)))
++		return;
++
++	g_variant_builder_init (&props_builder, G_VARIANT_TYPE ("a{sv}"));
++
++	if (mask & PROP_HAS_ACCELEROMETER)
++		g_variant_builder_add (&props_builder, "{sv}", "HasAccelerometer",
++				       g_variant_new_boolean (driver_type_exists (data, DRIVER_TYPE_ACCEL)));
++	if (mask & PROP_HAS_AMBIENT_LIGHT)
++		g_variant_builder_add (&props_builder, "{sv}", "HasAmbientLight",
++				       g_variant_new_boolean (driver_type_exists (data, DRIVER_TYPE_LIGHT)));
++	if (mask & PROP_HAS_PROXIMITY)
++		g_variant_builder_add (&props_builder, "{sv}", "HasProximity",
++				       g_variant_new_boolean (driver_type_exists (data, DRIVER_TYPE_PROXIMITY)));
++	if (mask & PROP_HAS_COMPASS)
++		g_variant_builder_add (&props_builder, "{sv}", "HasCompass",
++				       g_variant_new_boolean (driver_type_exists (data, DRIVER_TYPE_COMPASS)));
++
++	props_changed = g_variant_new ("(s@a{sv}@as)",
++				       is_compass ? SENSOR_PROXY_COMPASS_IFACE_NAME : SENSOR_PROXY_IFACE_NAME,
++				       g_variant_builder_end (&props_builder),
++				       g_variant_new_strv (NULL, 0));
++
++	g_dbus_connection_emit_signal (data->connection,
++				       NULL,
++				       is_compass ? SENSOR_PROXY_COMPASS_DBUS_PATH : SENSOR_PROXY_DBUS_PATH,
++				       "org.freedesktop.DBus.Properties",
++				       "PropertiesChanged",
++				       props_changed, NULL);
++}
++
+ static void
+ send_dbus_event (SensorData     *data,
+ 		 PropertiesMask  mask)
+@@ -349,6 +389,11 @@ send_dbus_event (SensorData     *data,
+ 	g_assert (data->connection);
+ 	g_assert ((mask & PROP_ALL) == 0 || (mask & PROP_ALL_COMPASS) == 0);
+ 
++	/* Capability (Has*) changes are broadcast to every client, not just the
++	 * ones that claimed a sensor, so bus watchers learn a sensor appeared.
++	 * The sensor values below stay directed at claimants. */
++	send_capabilities_broadcast (data, mask);
++
+ 	/* Make a list of the events each client for each sensor
+ 	 * is interested in */
+ 	ht = g_hash_table_new (g_str_hash, g_str_equal);
+@@ -779,6 +824,14 @@ name_acquired_handler (GDBusConnection *connection,
+ 		}
+ 
+ 		DEVICE_FOR_TYPE(i) = sensor_device;
++
++		/* A client may have claimed this sensor type while it was
++		 * still being set up (SSC drivers iterate the main context
++		 * during discovery, so a Claim call can be dispatched before
++		 * the device is bound). Start polling for it now, like the
++		 * hotplug path does. */
++		if (g_hash_table_size (data->clients[i]) > 0)
++			driver_set_polling (sensor_device, TRUE);
+ 	}
+ 
+ 	if (!any_sensors_left (data))

@@ -1,0 +1,16 @@
+[Unit]
+Description=Qualcomm SSC hinge angle IIO feeder
+After=hexagonrpcd-sdsp.service
+ConditionPathExists=/sys/bus/iio/devices
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ssc-hinge-iio
+Restart=on-failure
+RestartSec=2
+User=root
+NoNewPrivileges=true
+RuntimeDirectory=ssc-hinge-iio
+
+[Install]
+WantedBy=multi-user.target

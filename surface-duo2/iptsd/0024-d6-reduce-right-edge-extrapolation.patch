@@ -1,0 +1,71 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] dft: taper right-edge coordinate extrapolation on D6
+
+Experimental coordinate-only adjustment. Preserve tilt, interior and vertical
+fits; smoothly enter the -0.8 fit beyond the normal half-cell range.
+
+--- a/src/core/generic/dft.hpp
++++ b/src/core/generic/dft.hpp
+@@ -267,6 +267,13 @@
+ 
+ 		if (is_surface_duo_2) {
+ 			const auto &row = dft.y[0];
++			// Coordinate-only correction: keep both tilt transmitters unmodified.
++			const f64 adjusted = this->interpolate_position(row, true, false, true);
++			if (std::isfinite(adjusted)) {
++				x = (adjusted + 0.5) / width;
++				if (m_config.invert_x)
++					x = 1 - x;
++			}
+ 			const bool truncated =
+ 				(row.real[3] == 0 && row.imag[3] == 0) ||
+ 				(row.real[5] == 0 && row.imag[5] == 0);
+@@ -417,7 +424,7 @@
+ 					(row.real[3] == 0 && row.imag[3] == 0) ||
+ 					(row.real[5] == 0 && row.imag[5] == 0);
+ 				if (truncated && std::isfinite(this->interpolate_position(dft.x[0]))) {
+-					f64 x = (this->interpolate_position(row, true) + 0.5) /
++					f64 x = (this->interpolate_position(row, true, false, true) + 0.5) /
+ 					        (m_info.meta->columns * 2);
+ 					if (m_config.invert_x)
+ 						x = 1 - x;
+@@ -467,7 +474,8 @@
+ 	 */
+ 	[[nodiscard]] f64 interpolate_position(const ipts::protocol::dft::Row &row,
+ 	                                       const bool horizontal_cell = false,
+-	                                       const bool peak_reference = false) const
++	                                       const bool peak_reference = false,
++	                                       const bool right_edge_adjust = false) const
+ 	{
+ 		// assume the center component has the max amplitude
+ 		u8 maxi = ipts::protocol::dft::NUM_COMPONENTS / 2;
+@@ -504,6 +512,7 @@
+ 		};
+ 
+ 		// convert the amplitudes into something we can fit a parabola to
++		const auto amplitudes = x;
+ 		for (u8 i = 0; i < 3; i++) {
+ 			if (use_peak && x.at(i) <= 0)
+ 				return casts::to<f64>(NAN);
+@@ -515,7 +524,20 @@
+ 			return casts::to<f64>(NAN);
+ 
+ 		// find critical point of fitted parabola
+-		const f64 d = (x[0] - x[2]) / (2 * (x[0] - 2 * x[1] + x[2]));
++		f64 d = (x[0] - x[2]) / (2 * (x[0] - 2 * x[1] + x[2]));
++		if (right_edge_adjust && horizontal_cell && maxi == 3 && d > 0.5) {
++			std::array<f64, 3> corrected {};
++			for (u8 i = 0; i < 3; i++)
++				corrected[i] = std::pow(amplitudes[i], m_config.dft_position_exp - 0.1);
++			const f64 denominator = 2 * (corrected[0] - 2 * corrected[1] + corrected[2]);
++			const f64 candidate = (corrected[0] - corrected[2]) / denominator;
++			if (denominator > 0 && std::isfinite(candidate)) {
++				// Smoothly enter the correction beyond the normal half-cell range.
++				// This avoids a new jump when the fit window becomes truncated.
++				const f64 t = std::clamp((d - 0.5) / 0.5, 0.0, 1.0);
++				d += (candidate - d) * t * t * (3 - 2 * t);
++			}
++		}
+ 
+ 		return row.first + maxi + std::clamp(d, mind, maxd);
+ 	}

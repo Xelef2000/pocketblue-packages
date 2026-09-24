@@ -1,0 +1,56 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] dft: taper D6 bottom-edge coordinate extrapolation
+
+Experimental coordinate-only -0.9 fit for bottom-truncated rows. Preserve
+primary cadence, cache, tilt, upper/interior fits and endpoint clamp.
+
+--- a/src/core/generic/dft.hpp
++++ b/src/core/generic/dft.hpp
+@@ -280,6 +280,12 @@
+ 			x = m_d6_mpp2_boundary.select(x, truncated, row.first, dft.group);
+ 			x = m_d6_edge_filter.update(x, truncated, row.first, dft.group);
+ 			const auto &vertical = dft.x[0];
++			const f64 adjusted_y = this->interpolate_position(vertical, false, true, false, true);
++			if (std::isfinite(adjusted_y)) {
++				y = adjusted_y / (height - 1);
++				if (m_config.invert_y)
++					y = 1 - y;
++			}
+ 			const bool vertical_edge =
+ 				(vertical.real[3] == 0 && vertical.imag[3] == 0) ||
+ 				(vertical.real[5] == 0 && vertical.imag[5] == 0);
+@@ -436,7 +442,7 @@
+ 					(vertical.real[5] == 0 && vertical.imag[5] == 0);
+ 				if (vertical_edge && m_info.meta->rows > 1 &&
+ 				    std::isfinite(this->interpolate_position(row, true))) {
+-					f64 y = this->interpolate_position(vertical, false, true) /
++					f64 y = this->interpolate_position(vertical, false, true, false, true) /
+ 					        (m_info.meta->rows - 1);
+ 					if (m_config.invert_y)
+ 						y = 1 - y;
+@@ -475,7 +481,8 @@
+ 	[[nodiscard]] f64 interpolate_position(const ipts::protocol::dft::Row &row,
+ 	                                       const bool horizontal_cell = false,
+ 	                                       const bool peak_reference = false,
+-	                                       const bool right_edge_adjust = false) const
++	                                       const bool right_edge_adjust = false,
++	                                       const bool bottom_edge_adjust = false) const
+ 	{
+ 		// assume the center component has the max amplitude
+ 		u8 maxi = ipts::protocol::dft::NUM_COMPONENTS / 2;
+@@ -525,10 +532,13 @@
+ 
+ 		// find critical point of fitted parabola
+ 		f64 d = (x[0] - x[2]) / (2 * (x[0] - 2 * x[1] + x[2]));
+-		if (right_edge_adjust && horizontal_cell && maxi == 3 && d > 0.5) {
++		const bool correct_right = right_edge_adjust && horizontal_cell;
++		const bool correct_bottom = bottom_edge_adjust && !horizontal_cell && peak_reference;
++		if ((correct_right || correct_bottom) && maxi == 3 && d > 0.5) {
+ 			std::array<f64, 3> corrected {};
+ 			for (u8 i = 0; i < 3; i++)
+-				corrected[i] = std::pow(amplitudes[i], m_config.dft_position_exp - 0.1);
++				corrected[i] = std::pow(amplitudes[i], m_config.dft_position_exp -
++				                       (correct_bottom ? 0.2 : 0.1));
+ 			const f64 denominator = 2 * (corrected[0] - 2 * corrected[1] + corrected[2]);
+ 			const f64 candidate = (corrected[0] - corrected[2]) / denominator;
+ 			if (denominator > 0 && std::isfinite(candidate)) {

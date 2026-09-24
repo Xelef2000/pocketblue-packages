@@ -1,0 +1,195 @@
+#!/bin/sh
+set -eu
+
+units="iptsd-duo2@left.service iptsd-duo2@right.service iptsd-duo2@pen.service"
+spi_device=spi0.0
+spi_path=/sys/bus/spi/devices/$spi_device
+driver_path=/sys/bus/spi/drivers/spi_hid
+gpu_path=/sys/bus/platform/devices/3d00000.gpu/power/control
+gmu_path=/sys/bus/platform/devices/3d6a000.gmu/power/control
+vtconsole_path=/sys/class/vtconsole/vtcon1
+bt_device=serial0-0
+bt_driver_path=/sys/bus/serial/drivers/hci_uart_qca
+bt_state_file=/run/surface-duo2-bluetooth-sleep-state
+sensor_services_state_file=/run/surface-duo2-sensor-services-sleep-state
+
+set_gpu_runtime_control() {
+	mode=$1
+	[ ! -w "$gpu_path" ] || printf '%s' "$mode" > "$gpu_path"
+	[ ! -w "$gmu_path" ] || printf '%s' "$mode" > "$gmu_path"
+}
+
+input_ready() {
+	[ -c /dev/hidraw0 ] &&
+	[ -r "$spi_path/ready" ] &&
+	[ "$(cat "$spi_path/ready")" = ready ]
+}
+
+wait_ready() {
+	i=0
+	while [ "$i" -lt 40 ]; do
+		input_ready && return 0
+		sleep 0.1
+		i=$((i + 1))
+	done
+	return 1
+}
+
+bluetooth_powered() {
+	bluetoothctl show 2>/dev/null | grep -q '^[[:space:]]*Powered: yes$'
+}
+
+wait_bluetooth_powered() {
+	i=0
+	while [ "$i" -lt 150 ]; do
+		bluetooth_powered && return 0
+		sleep 0.1
+		i=$((i + 1))
+	done
+	return 1
+}
+
+case "${1:-}" in
+	pre)
+		# pm_prepare_console() otherwise switches to fbcon after PM entry.
+		# That fbdev takeover modesets both command-mode OLEDs, leaves a stale
+		# lock-screen buffer visible during sleep, and races Mutter on resume.
+		# Keep the graphical DRM client in sole control until the next boot.
+		if [ -w "$vtconsole_path/bind" ] &&
+		   [ "$(cat "$vtconsole_path/bind")" = 1 ]; then
+			printf 0 > "$vtconsole_path/bind"
+		fi
+		# A660's first lazy runtime resume after system sleep can lose the
+		# GMU GX bandwidth/performance-vote response and leave Mutter with a
+		# permanently pending frame. Resume it as part of the ordered system
+		# PM path instead; post releases this temporary vote again.
+		set_gpu_runtime_control on
+		systemctl stop $units
+		# Any active SSC stream makes SLPI assert its GLINK edge after PSCI.
+		# Preserve and stop all sensor readers before the system-sleep hook turns
+		# off SLPI. This temporarily means lid-open cannot wake deep suspend.
+		: > "$sensor_services_state_file"
+		for unit in iio-sensor-proxy.service ssc-hinge-iio.service \
+			surface-duo2-slpi.service; do
+			state=inactive
+			systemctl is-active --quiet "$unit" && state=active
+			printf '%s %s\n' "$unit" "$state" >> "$sensor_services_state_file"
+			systemctl mask --runtime "$unit"
+			# libssc can leave sensor-proxy blocked in a synchronous SSC call;
+			# its normal SIGTERM then consumes the full 90-second stop timeout.
+			# The process is stateless and is recreated after SLPI, so make the
+			# suspend boundary deterministic instead of waiting for that timeout.
+			if [ "$unit" = iio-sensor-proxy.service ] &&
+			   [ "$state" = active ]; then
+				systemctl kill --kill-whom=all --signal=SIGKILL "$unit" || true
+			fi
+			systemctl stop "$unit"
+		done
+		# WCN6855 can enter SSR after repeated short suspend cycles.  If the
+		# crashed HCI device remains bound, qca_suspend() waits for firmware and
+		# fails the entire system suspend with -ETIMEDOUT.  Shut the controller
+		# down while it is healthy and remove serdev from the PM graph; post
+		# creates a fresh instance and restores the previous user-visible state.
+		bt_service=inactive
+		bt_power=off
+		bt_address=$(bluetoothctl show 2>/dev/null |
+			awk '/^Controller / { print $2; exit }')
+		systemctl is-active --quiet bluetooth.service && bt_service=active
+		bluetooth_powered && bt_power=on
+		printf '%s %s %s\n' "$bt_service" "$bt_power" \
+			"${bt_address:-unknown}" >"$bt_state_file"
+		if [ "$bt_service" = active ]; then
+			systemctl stop bluetooth.service || true
+		fi
+		if [ -e "$bt_driver_path/$bt_device" ]; then
+			printf '%s' "$bt_device" >"$bt_driver_path/unbind"
+		fi
+		# D6 wake remains experimental: a docked pen asserts GPIO84
+		# continuously, while a pen-free deep cycle has not resumed reliably.
+		# Keep the proven unbind/rebind path until both cases are safe.
+		if [ -e "$driver_path/$spi_device" ]; then
+			printf '%s' "$spi_device" > "$driver_path/unbind"
+		fi
+		;;
+	post)
+		trap 'set_gpu_runtime_control auto' EXIT
+		wake_irq=$(cat /sys/power/pm_wakeup_irq 2>/dev/null || true)
+		wake_action=unknown
+		if [ -n "$wake_irq" ]; then
+			wake_action=$(cat "/sys/kernel/irq/$wake_irq/actions" 2>/dev/null || true)
+		fi
+		logger -t surface-duo2-input-sleep \
+			"resume wake IRQ=${wake_irq:-none} action=${wake_action:-unknown}"
+		for unit in surface-duo2-slpi.service ssc-hinge-iio.service \
+			iio-sensor-proxy.service; do
+			systemctl unmask --runtime "$unit"
+			if grep -qx "$unit active" "$sensor_services_state_file" 2>/dev/null; then
+				systemctl start "$unit"
+			fi
+		done
+		bt_service=active
+		bt_power=on
+		bt_address=unknown
+		if [ -r "$bt_state_file" ]; then
+			read -r bt_service bt_power bt_address <"$bt_state_file"
+		fi
+		if [ ! -e "$bt_driver_path/$bt_device" ]; then
+			printf '%s' "$bt_device" >"$bt_driver_path/bind"
+		fi
+		case "$bt_address" in
+			[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f])
+				i=0
+				while [ "$i" -lt 30 ]; do
+					btmgmt --index 0 public-addr "$bt_address" \
+						>/dev/null 2>&1 && break
+					sleep 0.5
+					i=$((i + 1))
+				done
+				;;
+		esac
+		if [ "$bt_service" = active ]; then
+			systemctl start bluetooth.service
+		fi
+		# systemd-sleep thaws user.slice before ExecStopPost runs.  Notify
+		# Mutter immediately so it submits a fresh tiled frame while the panel
+		# driver's post-resume brightness gate is still holding both OLEDs dark.
+		# Without this, a power-key wake can expose the stale pre-suspend buffer
+		# and then remain visually blank even though Linux resumed successfully.
+		udevadm trigger --action=change /sys/class/drm/card0 2>/dev/null || true
+		# The SPI-HID ready attribute can remain set even when D6 stopped
+		# delivering heat maps.  Recreate the transport on every resume rather
+		# than trusting that stale flag or waiting four seconds for it to clear.
+		# This is also faster than the former timeout-then-rebind fallback.
+		if [ -e "$driver_path/$spi_device" ]; then
+			printf '%s' "$spi_device" > "$driver_path/unbind"
+			sleep 0.2
+		fi
+		printf '%s' "$spi_device" > "$driver_path/bind"
+		wait_ready || {
+			echo "D6 did not recover after SPI rebind" >&2
+			exit 1
+		}
+		udevadm settle --timeout=3 || true
+		sleep 0.5
+		systemctl restart $units
+		# libssc's claimed streams can remain bound to their stale pre-suspend
+		# SSC state. Arm a delayed in-process rearm after SSC has settled. This
+		# preserves the proxy's D-Bus owner and therefore Mutter's claim.
+		systemctl restart surface-duo2-sensor-resume.timer
+		if [ "$bt_service" = active ]; then
+			if [ "$bt_power" = on ]; then
+				bluetoothctl power on >/dev/null 2>&1 || true
+				wait_bluetooth_powered ||
+					echo "Bluetooth did not recover after serdev rebind" >&2
+			else
+				bluetoothctl power off >/dev/null 2>&1 || true
+			fi
+		fi
+		rm -f "$bt_state_file"
+		rm -f "$sensor_services_state_file"
+		;;
+	*)
+		echo "usage: $0 pre|post" >&2
+		exit 2
+		;;
+esac

@@ -1,0 +1,8 @@
+ACTION=="remove", GOTO="surface_duo2_sensors_end"
+SUBSYSTEM!="misc", GOTO="surface_duo2_sensors_end"
+KERNEL!="fastrpc-adsp*", KERNEL!="fastrpc-sdsp*", GOTO="surface_duo2_sensors_end"
+IMPORT{program}="/usr/libexec/surface-duo2-identify"
+ENV{SURFACE_DUO2}!="1", GOTO="surface_duo2_sensors_end"
+ENV{IIO_SENSOR_PROXY_TYPE}="ssc-light ssc-compass ssc-accel ssc-proximity"
+ENV{ACCEL_MOUNT_MATRIX}="-1,0,0;0,-1,0;0,0,1"
+LABEL="surface_duo2_sensors_end"

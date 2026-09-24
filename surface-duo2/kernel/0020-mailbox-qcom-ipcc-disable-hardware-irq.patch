@@ -1,0 +1,28 @@
+From: Felix <felix@niederer.dev>
+Subject: [PATCH] mailbox: qcom-ipcc: disable child interrupts in hardware
+
+Without irq_disable, the IRQ core uses lazy disabling: disable_irq() marks
+the descriptor disabled but may leave the hardware signal enabled until
+its next interrupt. A GLINK edge disabled for system suspend can therefore
+still wake APSS through the IPCC summary IRQ before its flow handler masks
+the child.
+
+Use the existing hardware mask callback for irq_disable so disabling a
+child takes effect immediately. Pending notifications remain latched for
+delivery on resume. Keep the shared summary interrupt available to other
+clients.
+---
+ drivers/mailbox/qcom-ipcc.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/mailbox/qcom-ipcc.c b/drivers/mailbox/qcom-ipcc.c
+--- a/drivers/mailbox/qcom-ipcc.c
++++ b/drivers/mailbox/qcom-ipcc.c
+@@ -126,7 +126,8 @@ static struct irq_chip qcom_ipcc_irq_chip = {
+ 	.name = "ipcc",
+ 	.irq_mask = qcom_ipcc_mask_irq,
+ 	.irq_unmask = qcom_ipcc_unmask_irq,
++	.irq_disable = qcom_ipcc_mask_irq,
+ 	.irq_set_irqchip_state = qcom_ipcc_set_irqchip_state,
+ 	.flags = IRQCHIP_SKIP_SET_WAKE,
+ };

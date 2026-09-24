@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+case "${1:-}" in
+    libssc)
+        dir=common/libssc
+        spec=libssc.spec
+        archive=libssc-0.4.4.tar.gz
+        url=https://codeberg.org/DylanVanAssche/libssc/archive/v0.4.4.tar.gz
+        ;;
+    iio-sensor-proxy)
+        dir=surface-duo2/iio-sensor-proxy
+        spec=iio-sensor-proxy-surface-duo2.spec
+        archive=iio-sensor-proxy-3.9.tar.gz
+        url=https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/3.9/iio-sensor-proxy-3.9.tar.gz
+        ;;
+    ssc-hinge-iio)
+        dir=surface-duo2/ssc-hinge-iio
+        spec=ssc-hinge-iio.spec
+        archive=
+        ;;
+    *) echo 'Usage: build-duo2-sensor-srpm {libssc|iio-sensor-proxy|ssc-hinge-iio}' >&2; exit 2 ;;
+esac
+work=$(mktemp -d "${TMPDIR:-/tmp}/duo2-sensor-rpm.XXXXXX")
+mkdir -p "$work/SOURCES"
+if [[ -n "$archive" ]]; then
+    cp "$repo/$dir/"*.patch "$work/SOURCES/"
+    curl --fail --location --retry 3 "$url" --output "$work/SOURCES/$archive"
+else
+    cp "$repo/$dir/ssc-hinge-iio.c" "$repo/$dir/ssc-hinge-iio.service" "$work/SOURCES/"
+fi
+(cd "$work/SOURCES" && sha512sum -c "$repo/$dir/SHA512SUMS")
+rpmbuild -bp --nodeps --target aarch64 --define "_topdir $work" "$repo/$dir/$spec"
+rpmbuild -bs --target aarch64 --define "_topdir $work" "$repo/$dir/$spec"
+printf '\nSRPM retained at: %s\n' "$work"/SRPMS/*.src.rpm

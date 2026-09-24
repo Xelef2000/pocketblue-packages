@@ -1,0 +1,88 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] dft: try fresh D6 Type7 relative tilt when Type6 is unavailable
+
+No coordinate compensation, extra events or threshold changes.
+
+--- a/src/core/generic/dft.hpp
++++ b/src/core/generic/dft.hpp
+@@ -8,6 +8,7 @@
+ #include "d6-edge-filter.hpp"
+ #include "d6-mpp2-boundary.hpp"
+ #include "d6-corner-filter.hpp"
++#include "d6-secondary-tilt.hpp"
+ 
+ #include <common/casts.hpp>
+ #include <ipts/metadata.hpp>
+@@ -31,6 +32,7 @@
+ 	D6Mpp2Boundary m_d6_mpp2_boundary;
+ 	D6Mpp2Boundary m_d6_mpp2_vertical;
+ 	D6CornerFilter m_d6_corner_filter;
++	D6SecondaryTilt m_d6_secondary_tilt;
+ 
+ 	// The current state of the DFT stylus.
+ 	ipts::samples::Stylus m_stylus;
+@@ -218,6 +220,15 @@
+ 			// Neutral fallback is not a measurement of the physical pen angle.
+ 			m_stylus.azimuth = 0;
+ 			m_stylus.altitude = 0;
++			// Use only a fresh previous-group relative vector; direct tilt below wins.
++			const auto vector = m_d6_secondary_tilt.select(
++				dft.group, dft.x[0].first + 256 * dft.y[0].first);
++			if (vector) {
++				m_stylus.azimuth = std::fmod(
++					std::atan2(-vector->second, vector->first) + 2 * M_PI, 2 * M_PI);
++				m_stylus.altitude = std::asin(std::min(
++					1.0, std::hypot(vector->first, vector->second)));
++			}
+ 		}
+ 
+ 		if (dft.x[1].magnitude > m_config.dft_tilt_min_mag &&
+@@ -393,6 +404,7 @@
+ 	 */
+ 	void handle_position_mpp_2(const ipts::samples::DftWindow &dft)
+ 	{
++		this->capture_d6_secondary_tilt(dft);
+ 		if (m_info.vendor == 0x045e && m_info.product == 0x0c1d && m_info.meta) {
+ 			m_d6_mpp2_boundary.reset();
+ 			m_d6_mpp2_vertical.reset();
+@@ -575,8 +587,40 @@
+ 	/*!
+ 	 * Marks the DFT stylus as lifted.
+ 	 */
++	void capture_d6_secondary_tilt(const ipts::samples::DftWindow &dft)
++	{
++		m_d6_secondary_tilt.reset();
++		if (m_info.vendor != 0x045e || m_info.product != 0x0c1d ||
++		    !m_info.meta || !m_stylus.proximity ||
++		    dft.x.size() < 2 || dft.y.size() < 2 ||
++		    m_info.meta->columns == 0 || m_info.meta->rows <= 1 ||
++		    !std::isfinite(m_config.dft_tilt_distance) || m_config.dft_tilt_distance <= 0 ||
++		    dft.x[0].magnitude <= m_config.dft_position_min_mag ||
++		    dft.y[0].magnitude <= m_config.dft_position_min_mag ||
++		    dft.x[1].magnitude <= m_config.dft_tilt_min_mag ||
++		    dft.y[1].magnitude <= m_config.dft_tilt_min_mag)
++			return;
++
++		// Both transmitter positions come from this Type7 report, before smoothing.
++		const f64 px = this->interpolate_position(dft.y[0], true);
++		const f64 py = this->interpolate_position(dft.x[0], false, true);
++		const f64 sx = this->interpolate_position(dft.y[1], true);
++		const f64 sy = this->interpolate_position(dft.x[1]);
++		f64 dx = (sx - px) / (m_info.meta->columns * 2) *
++		         m_config.width / m_config.dft_tilt_distance;
++		f64 dy = (sy - py) / (m_info.meta->rows - 1) *
++		         m_config.height / m_config.dft_tilt_distance;
++		if (m_config.invert_x)
++			dx = -dx;
++		if (m_config.invert_y)
++			dy = -dy;
++		m_d6_secondary_tilt.capture(dft.group, m_group,
++		                           dft.x[0].first + 256 * dft.y[0].first, dx, dy);
++	}
++
+ 	void lift()
+ 	{
++		m_d6_secondary_tilt.reset();
+ 		m_d6_edge_filter.reset();
+ 		m_d6_mpp2_boundary.reset();
+ 		m_d6_mpp2_vertical.reset();

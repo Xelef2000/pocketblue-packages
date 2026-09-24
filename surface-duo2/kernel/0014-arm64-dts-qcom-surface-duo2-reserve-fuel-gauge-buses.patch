@@ -1,0 +1,37 @@
+From: Surface Duo 2 porting project
+Subject: arm64: dts: qcom: surface-duo2: reserve fuel-gauge buses
+
+QUP I2C10 and I2C11 have no HLOS clients on Surface Duo 2.  The Microsoft
+ChargerPD firmware uses the corresponding pins to communicate with the two
+BQ27Z561 pack gauges.  Binding geni-i2c in Linux claims GPIO44/45 and
+GPIO48/49 and causes both firmware gauge transactions to time out.  ChargerPD
+then stops charging after its first heartbeat.
+
+Stock Android leaves both controllers disabled.  Do the same here so the
+remote firmware retains ownership.  Live unbind testing restored reliable
+ten-second ChargerPD heartbeats and sustained charging beyond the former
+70-second cutoff.
+
+---
+ arch/arm64/boot/dts/qcom/sm8350-microsoft-surface-duo2.dts | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8350-microsoft-surface-duo2.dts b/arch/arm64/boot/dts/qcom/sm8350-microsoft-surface-duo2.dts
+--- a/arch/arm64/boot/dts/qcom/sm8350-microsoft-surface-duo2.dts
++++ b/arch/arm64/boot/dts/qcom/sm8350-microsoft-surface-duo2.dts
+@@ -282,11 +282,11 @@ &cdsp {
+ };
+ 
+ &i2c10 {
+-	status = "okay";
++	status = "disabled";
+ };
+ 
+ &i2c11 {
+-	status = "okay";
++	status = "disabled";
+ };
+ 
+ &ipa {
+-- 
+2.51.0

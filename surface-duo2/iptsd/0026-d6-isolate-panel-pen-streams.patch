@@ -1,0 +1,108 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] d6: isolate receiver state and arbitrate one virtual pen
+
+Keep independent parser metadata, pressure/contact and filters per receiver.
+Ignore inactive lifts, guard takeover and release contact before handoff.
+
+--- a/src/core/generic/application.hpp
++++ b/src/core/generic/application.hpp
+@@ -6,6 +6,7 @@
+ #include "config.hpp"
+ #include "device.hpp"
+ #include "dft.hpp"
++#include "d6-pen-owner.hpp"
+ #include "errors.hpp"
+ 
+ #include <common/casts.hpp>
+@@ -22,6 +23,9 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <chrono>
++#include <memory>
++#include <string_view>
+ #include <cstdlib>
+ #include <functional>
+ #include <utility>
+@@ -87,6 +91,11 @@
+ 	 * the position of the stylus manually.
+ 	 */
+ 	DftStylus m_dft;
++	bool m_d6_split_pen = false;
++	std::array<ipts::Parser, 2> m_d6_parsers;
++	std::array<std::unique_ptr<DftStylus>, 2> m_d6_decoders;
++	std::array<std::int64_t, 2> m_d6_primary_ms {};
++	D6PenOwner m_d6_owner;
+ 
+ public:
+ 	Application(const Config &config, const DeviceInfo &info)
+@@ -102,6 +111,17 @@
+ 		m_parser.on_stylus = [&](const auto &data) { this->process_stylus(data); };
+ 		m_parser.on_dft = [&](const auto &data) { this->process_dft(data); };
+ 		m_parser.on_button = [&](const auto &data) { this->process_button(data); };
++		const char *role = std::getenv("IPTSD_D6_PANEL");
++		m_d6_split_pen = info.vendor == 0x045e && info.product == 0x0c1d &&
++		                 role != nullptr && std::string_view {role} == "pen";
++		if (m_d6_split_pen) {
++			for (std::size_t panel = 0; panel < 2; panel++) {
++				m_d6_decoders[panel] = std::make_unique<DftStylus>(config, info);
++				m_d6_parsers[panel].on_dft = [this, panel](const auto &data) {
++					this->process_d6_panel(panel, data);
++				};
++			}
++		}
+ 	}
+ 
+ 	virtual ~Application() = default;
+@@ -133,6 +153,19 @@
+ 	 */
+ 	virtual void on_data(const gsl::span<u8> data)
+ 	{
++		if (m_d6_split_pen) {
++			if (data.empty()) return;
++			switch (data[0]) {
++			case 0x3d: case 0x3f: case 0x4c:
++				m_d6_parsers[0].parse(data);
++				return;
++			case 0x0b: case 0x0d: case 0x1a:
++				m_d6_parsers[1].parse(data);
++				return;
++			default:
++				return;
++			}
++		}
+ 		m_parser.parse(data);
+ 	}
+ 
+@@ -281,6 +314,31 @@
+ 	 *
+ 	 * @param[in] data The DFT window to process.
+ 	 */
++	void process_d6_panel(std::size_t panel, const ipts::samples::DftWindow &data)
++	{
++		const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
++			std::chrono::steady_clock::now().time_since_epoch()).count();
++		const bool primary = data.type == ipts::protocol::dft::Type::Position;
++		if (primary) {
++			// Do not carry contact/pressure/filter state across a reporting gap.
++			if (m_d6_primary_ms[panel] == 0 || now < m_d6_primary_ms[panel] ||
++			    now - m_d6_primary_ms[panel] > 50)
++				m_d6_decoders[panel] = std::make_unique<DftStylus>(m_config, m_info);
++			m_d6_primary_ms[panel] = now;
++		}
++		m_d6_decoders[panel]->input(data);
++		if (!primary) return; // State updates stay local; one output cadence.
++		const auto &stylus = m_d6_decoders[panel]->get_stylus();
++		const double strength = data.x.empty() || data.y.empty() ? 0 :
++			static_cast<double>(std::min(data.x[0].magnitude, data.y[0].magnitude));
++		const auto decision = m_d6_owner.update(static_cast<int>(panel), stylus.proximity,
++		                                       strength, now);
++		if (decision.release)
++			this->process_stylus(ipts::samples::Stylus {});
++		if (decision.emit)
++			this->process_stylus(stylus);
++	}
++
+ 	void process_dft(const ipts::samples::DftWindow &data)
+ 	{
+ 		if (!m_info.is_touchscreen())

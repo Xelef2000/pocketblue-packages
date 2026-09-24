@@ -1,0 +1,82 @@
+From: Felix <felix@niederer.dev>
+Subject: [PATCH] soc: qcom: snapshot AOP log across syscore suspend
+
+Preserve raw AOP records before normal device resume overwrites the short
+firmware ring. Keep the raw format available for firmware-specific decoding.
+No allocation, mailbox operation or logging is performed in syscore callbacks.
+
+diff --git a/drivers/soc/qcom/sys_pm_violators.c b/drivers/soc/qcom/sys_pm_violators.c
+--- a/drivers/soc/qcom/sys_pm_violators.c
++++ b/drivers/soc/qcom/sys_pm_violators.c
+@@ -9,5 +9,7 @@
+ #include <linux/seq_file.h>
+ #include <linux/uaccess.h>
++#include <linux/syscore_ops.h>
++#include <clocksource/arm_arch_timer.h>
+ 
+ #include <linux/soc/qcom/qcom_aoss.h>
+ 
+@@ -29,6 +31,32 @@ struct qcom_vx {
+ 	struct dentry *file;
+ 	struct qmp *qmp;
++	struct dentry *snapshots;
++	struct debugfs_blob_wrapper before, after;
++	struct syscore syscore;
++	u64 before_ticks, after_ticks;
+ };
+ 
++static int qcom_vx_suspend(void *data)
++{
++	struct qcom_vx *vx = data;
++
++	vx->before_ticks = arch_timer_read_counter();
++	memcpy_fromio(vx->before.data, vx->base, vx->size);
++	return 0;
++}
++
++static void qcom_vx_resume(void *data)
++{
++	struct qcom_vx *vx = data;
++
++	vx->after_ticks = arch_timer_read_counter();
++	memcpy_fromio(vx->after.data, vx->base, vx->size);
++}
++
++static const struct syscore_ops qcom_vx_syscore_ops = {
++	.suspend = qcom_vx_suspend,
++	.resume = qcom_vx_resume,
++};
++
+ static const char *mode_name(u8 mode)
+ {
+@@ -155,5 +187,22 @@ static int qcom_vx_probe(struct platform_device *pdev)
+ 	if (IS_ERR(vx->qmp))
+ 		return dev_err_probe(&pdev->dev, PTR_ERR(vx->qmp),
+ 				     "failed to acquire AOSS QMP channel\n");
++	vx->before.data = devm_kzalloc(&pdev->dev, vx->size, GFP_KERNEL);
++	vx->after.data = devm_kzalloc(&pdev->dev, vx->size, GFP_KERNEL);
++	if (!vx->before.data || !vx->after.data) {
++		qmp_put(vx->qmp);
++		return -ENOMEM;
++	}
++	vx->before.size = vx->after.size = vx->size;
++	vx->snapshots = debugfs_create_dir("sys_pm_snapshots", NULL);
++	debugfs_create_blob("before", 0400, vx->snapshots, &vx->before);
++	debugfs_create_blob("after", 0400, vx->snapshots, &vx->after);
++	debugfs_create_u64("before_ticks", 0400, vx->snapshots,
++			   &vx->before_ticks);
++	debugfs_create_u64("after_ticks", 0400, vx->snapshots,
++			   &vx->after_ticks);
++	vx->syscore.ops = &qcom_vx_syscore_ops;
++	vx->syscore.data = vx;
++	register_syscore(&vx->syscore);
+ 
+ 	vx->file = debugfs_create_file("sys_pm_violators", 0600, NULL, vx,
+@@ -167,5 +218,7 @@ static void qcom_vx_remove(struct platform_device *pdev)
+ 	struct qcom_vx *vx = platform_get_drvdata(pdev);
+ 
++	unregister_syscore(&vx->syscore);
++	debugfs_remove_recursive(vx->snapshots);
+ 	debugfs_remove(vx->file);
+ 	qmp_put(vx->qmp);
+ }

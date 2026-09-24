@@ -1,0 +1,39 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] d6: reject isolated side-button assertion spikes
+
+Confirm D6 button assertions for 25 ms, keeping release immediate. Reset on
+tool lift or a reporting gap. Leave other tablets and all tip/pressure data
+unchanged. This is a testing workaround for captured one-frame false pulses.
+
+--- a/src/apps/daemon/stylus.hpp
++++ b/src/apps/daemon/stylus.hpp
+@@ -18,2 +18,4 @@
+ #include <climits>
++#include <chrono>
++#include "d6-button-filter.hpp"
+ #include <cmath>
+@@ -38,2 +40,5 @@
+ 	ipts::samples::Stylus m_last;
++	bool m_d6_pen = false;
++	D6ButtonFilter m_d6_button;
++
+ 
+@@ -47,2 +52,3 @@
+ 		const bool d6_pen = role != nullptr && std::string_view {role} == "pen";
++		m_d6_pen = d6_pen && info.vendor == 0x045e && info.product == 0x0c1d;
+ 
+@@ -109,1 +115,7 @@
+-			m_uinput->emit(EV_KEY, BTN_STYLUS, data.button ? 1 : 0);
++			const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
++				std::chrono::steady_clock::now().time_since_epoch()).count();
++			const bool button = m_d6_pen ? m_d6_button.update(data.button, now_ms)
++			                            : data.button;
++			m_uinput->emit(EV_KEY, BTN_STYLUS, button ? 1 : 0);
++
++
+@@ -198,3 +210,4 @@
+-	void lift() const
++	void lift()
+ 	{
++		m_d6_button.reset();
+ 		m_uinput->emit(EV_KEY, BTN_TOUCH, 0);

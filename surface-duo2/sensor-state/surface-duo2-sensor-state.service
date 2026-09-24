@@ -1,0 +1,15 @@
+[Unit]
+Description=Initialize Surface Duo 2 writable sensor registry
+Before=surface-duo2-slpi.service
+
+[Service]
+Type=oneshot
+StateDirectory=surface-duo2
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/libexec/surface-duo2-sensor-state
+RemainAfterExit=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

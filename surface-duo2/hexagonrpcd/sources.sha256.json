@@ -1,0 +1,11 @@
+{
+  "hexagonrpc-0.4.0.tar.gz": "fe742549a2672902d59a90dafd741a9a0acbeca059e07ff5130e2b525a66574f",
+  "10-fastrpc.rules": "41dfc4e8c4fd88f461a5a6e4a4e86849eb302f8bcb2b5ce2efa9690f5415d52d",
+  "fastrpc.sysusers": "88520634bfe55d556fffc3ca4e5c101548070717f98f2637f6b5111c2aae6b42",
+  "0000-upstream-v0.4.0-to-pr21.patch": "d6ea5e985548643cfcaacb3cacf368410f0a2f4e1976f4a825e1f296e98a835f",
+  "0001-fix-sns_reg_version-path.patch": "01879fb8781b53eba2e7eb9763c2342cfc221a3fa6119183b16b8b574d6e62e2",
+  "0002-add-sns-registry-interface.patch": "ac27b092e5fa44ce054a857635ff4040d27991e78476be4546ebbf04435c4830",
+  "0003-add-sensor-registry-write.patch": "478105539877ec3dc038f86d1a22b242146da25b379b45096d00a1b8e318e734",
+  "0004-retry-final-directory-read-only.patch": "96d94f010a3252d1bada425e4ebaa610006716a59836559b3a7e2a2cb60d89a4",
+  "0005-complete-registry-and-prearm.patch": "4a43661753132dda0faf33b8c392b6197ec8117601ca606439ed375e4607af82"
+}

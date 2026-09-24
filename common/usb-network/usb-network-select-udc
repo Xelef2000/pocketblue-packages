@@ -1,0 +1,26 @@
+#!/bin/bash
+# Select a controller without falling back from an explicitly requested one.
+usb_network_select_udc() {
+    local root=$1 requested=${2:-} seconds=${3:-60} candidate attempt
+    [[ -z $requested || $requested =~ ^[[:alnum:]_.:-]+$ ]] || {
+        echo 'Invalid USB_NETWORK_UDC' >&2; return 1;
+    }
+    [[ $seconds =~ ^[0-9]+$ && ${#seconds} -le 3 ]] || return 1
+    seconds=$((10#$seconds))
+    for ((attempt=0; attempt<=seconds; attempt++)); do
+        if [[ -n $requested ]]; then
+            if [[ -d $root/$requested ]]; then
+                printf '%s\n' "$requested"; return 0
+            fi
+        else
+            # Preserve first-controller behavior on other Pocketblue devices.
+            for candidate in "$root"/*; do
+                [[ -d $candidate ]] || continue
+                printf '%s\n' "${candidate##*/}"; return 0
+            done
+        fi
+        (( attempt == seconds )) || sleep 1
+    done
+    echo "USB controller unavailable: ${requested:-any controller}" >&2
+    return 1
+}

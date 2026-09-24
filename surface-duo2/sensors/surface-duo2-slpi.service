@@ -1,0 +1,18 @@
+[Unit]
+Description=Surface Duo 2 Qualcomm SLPI sensor subsystem (experimental)
+AssertPathExists=/etc/surface-duo2/enable-experimental-sensors
+Requires=surface-duo2-sensor-state.service
+After=surface-duo2-sensor-state.service
+Before=ssc-hinge-iio.service iio-sensor-proxy.service
+Conflicts=hexagonrpcd-sdsp.service hexagonrpcd-adsp-sensorspd.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/libexec/surface-duo2-identify
+BindPaths=/var/lib/surface-duo2/sensors:/usr/share/qcom/sm8350/Microsoft/surface-duo2/sensors
+ExecStart=/usr/bin/hexagonrpcd -f /dev/fastrpc-sdsp -d sdsp -s -R /usr/share/qcom/sm8350/Microsoft/surface-duo2
+ExecStartPost=/usr/libexec/surface-duo2-remoteproc-state slpi start
+ExecStopPost=/usr/libexec/surface-duo2-remoteproc-state slpi stop
+Restart=on-failure
+RestartSec=2
+TimeoutStartSec=45

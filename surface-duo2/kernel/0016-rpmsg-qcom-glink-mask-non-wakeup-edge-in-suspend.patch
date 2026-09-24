@@ -1,0 +1,139 @@
+From: Felix <felix@niederer.dev>
+Subject: [PATCH] rpmsg: qcom: mask non-wakeup GLINK edges in suspend
+
+The SMEM GLINK interrupt is requested with IRQF_NO_SUSPEND and the IPCC
+irqchip uses IRQCHIP_SKIP_SET_WAKE. Consequently, disabling wakeup on a
+remoteproc device does not stop its GLINK channel from waking APSS.
+
+Honor the remoteproc wakeup policy by masking the GLINK child interrupt for
+the duration of system suspend when device_may_wakeup() is false. Pending
+messages remain in SMEM and are handled after the channel is unmasked on
+resume.
+---
+ drivers/remoteproc/qcom_q6v5_pas.c | 26 ++++++++++++++++++++++++++
+ drivers/rpmsg/qcom_glink_smem.c    | 25 +++++++++++++++++++++++++
+ include/linux/rpmsg/qcom_glink.h   |  4 ++++
+ 3 files changed, 55 insertions(+)
+
+diff --git a/drivers/remoteproc/qcom_q6v5_pas.c b/drivers/remoteproc/qcom_q6v5_pas.c
+index 808e960..5786a88 100644
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -18,11 +18,13 @@
+ #include <linux/of_address.h>
+ #include <linux/of_reserved_mem.h>
+ #include <linux/platform_device.h>
++#include <linux/pm.h>
+ #include <linux/pm_domain.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/firmware/qcom/qcom_scm.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/remoteproc.h>
++#include <linux/rpmsg/qcom_glink.h>
+ #include <linux/soc/qcom/mdt_loader.h>
+ #include <linux/soc/qcom/smem.h>
+ #include <linux/soc/qcom/smem_state.h>
+@@ -1653,12 +1655,36 @@ static const struct of_device_id qcom_pas_of_match[] = {
+ };
+ MODULE_DEVICE_TABLE(of, qcom_pas_of_match);
+ 
++static int qcom_pas_suspend(struct device *dev)
++{
++	struct qcom_pas *pas = dev_get_drvdata(dev);
++
++	if (!device_may_wakeup(dev) && pas->glink_subdev.edge)
++		qcom_glink_smem_suspend(pas->glink_subdev.edge);
++
++	return 0;
++}
++
++static int qcom_pas_resume(struct device *dev)
++{
++	struct qcom_pas *pas = dev_get_drvdata(dev);
++
++	if (pas->glink_subdev.edge)
++		qcom_glink_smem_resume(pas->glink_subdev.edge);
++
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(qcom_pas_pm_ops,
++				qcom_pas_suspend, qcom_pas_resume);
++
+ static struct platform_driver qcom_pas_driver = {
+ 	.probe = qcom_pas_probe,
+ 	.remove = qcom_pas_remove,
+ 	.driver = {
+ 		.name = "qcom_q6v5_pas",
+ 		.of_match_table = qcom_pas_of_match,
++		.pm = pm_sleep_ptr(&qcom_pas_pm_ops),
+ 	},
+ };
+ 
+diff --git a/drivers/rpmsg/qcom_glink_smem.c b/drivers/rpmsg/qcom_glink_smem.c
+index 62adc4d..2466bf1 100644
+--- a/drivers/rpmsg/qcom_glink_smem.c
++++ b/drivers/rpmsg/qcom_glink_smem.c
+@@ -45,6 +45,7 @@ struct qcom_glink_smem {
+ 	struct mbox_chan *mbox_chan;
+ 
+ 	u32 remote_pid;
++	bool irq_suspended;
+ };
+ 
+ struct glink_smem_pipe {
+@@ -373,6 +374,30 @@ void qcom_glink_smem_unregister(struct qcom_glink_smem *smem)
+ }
+ EXPORT_SYMBOL_GPL(qcom_glink_smem_unregister);
+ 
++void qcom_glink_smem_suspend(struct qcom_glink_smem *smem)
++{
++	if (!smem || smem->irq_suspended)
++		return;
++
++	/*
++	 * qcom-ipcc masks the individual client/signal pair here, preventing
++	 * this remote from asserting the always-on summary IRQ during sleep.
++	 */
++	disable_irq(smem->irq);
++	smem->irq_suspended = true;
++}
++EXPORT_SYMBOL_GPL(qcom_glink_smem_suspend);
++
++void qcom_glink_smem_resume(struct qcom_glink_smem *smem)
++{
++	if (!smem || !smem->irq_suspended)
++		return;
++
++	smem->irq_suspended = false;
++	enable_irq(smem->irq);
++}
++EXPORT_SYMBOL_GPL(qcom_glink_smem_resume);
++
+ MODULE_AUTHOR("Bjorn Andersson <bjorn.andersson@linaro.org>");
+ MODULE_DESCRIPTION("Qualcomm GLINK SMEM driver");
+ MODULE_LICENSE("GPL v2");
+diff --git a/include/linux/rpmsg/qcom_glink.h b/include/linux/rpmsg/qcom_glink.h
+index bfbd48f..99eac22 100644
+--- a/include/linux/rpmsg/qcom_glink.h
++++ b/include/linux/rpmsg/qcom_glink.h
+@@ -18,6 +18,8 @@ static inline void qcom_glink_ssr_notify(const char *ssr_name) {}
+ struct qcom_glink_smem *qcom_glink_smem_register(struct device *parent,
+ 						 struct device_node *node);
+ void qcom_glink_smem_unregister(struct qcom_glink_smem *glink);
++void qcom_glink_smem_suspend(struct qcom_glink_smem *glink);
++void qcom_glink_smem_resume(struct qcom_glink_smem *glink);
+ 
+ #else
+ 
+@@ -29,6 +31,8 @@ qcom_glink_smem_register(struct device *parent,
+ }
+ 
+ static inline void qcom_glink_smem_unregister(struct qcom_glink_smem *glink) {}
++static inline void qcom_glink_smem_suspend(struct qcom_glink_smem *glink) {}
++static inline void qcom_glink_smem_resume(struct qcom_glink_smem *glink) {}
+ #endif
+ 
+ #endif
+-- 
+2.51.0

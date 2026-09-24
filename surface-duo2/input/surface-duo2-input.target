@@ -1,0 +1,5 @@
+[Unit]
+Description=Surface Duo 2 touch and pen workers (experimental)
+AssertPathExists=/etc/surface-duo2/enable-experimental-input
+Requires=iptsd-duo2@left.service iptsd-duo2@right.service iptsd-duo2@pen.service
+After=iptsd-duo2@left.service iptsd-duo2@right.service iptsd-duo2@pen.service

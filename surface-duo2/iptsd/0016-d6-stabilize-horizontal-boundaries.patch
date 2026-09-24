@@ -1,0 +1,47 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] dft: stabilize extrapolated D6 horizontal edges
+
+Use a short finite filter only on truncated horizontal windows, after tilt
+has been calculated. Reset across lift, group gaps and boundary changes.
+Do not alter pressure, buttons, vertical position or non-D6 devices.
+
+--- a/src/core/generic/dft.hpp
++++ b/src/core/generic/dft.hpp
+@@ -5,6 +5,7 @@
+ 
+ #include "config.hpp"
+ #include "device.hpp"
++#include "d6-edge-filter.hpp"
+ 
+ #include <common/casts.hpp>
+ #include <ipts/metadata.hpp>
+@@ -24,6 +25,7 @@
+ private:
+ 	Config m_config;
+ 	DeviceInfo m_info;
++	D6EdgeFilter m_d6_edge_filter;
+ 
+ 	// The current state of the DFT stylus.
+ 	ipts::samples::Stylus m_stylus;
+@@ -240,6 +242,14 @@
+ 			}
+ 		}
+ 
++		if (is_surface_duo_2) {
++			const auto &row = dft.y[0];
++			const bool truncated =
++				(row.real[3] == 0 && row.imag[3] == 0) ||
++				(row.real[5] == 0 && row.imag[5] == 0);
++			x = m_d6_edge_filter.update(x, truncated, row.first, dft.group);
++		}
++
+ 		m_stylus.x = std::clamp(x, 0.0, 1.0);
+ 		m_stylus.y = std::clamp(y, 0.0, 1.0);
+ 	}
+@@ -510,5 +520,6 @@
+ 	void lift()
+ 	{
++		m_d6_edge_filter.reset();
+ 		m_stylus.proximity = false;
+ 		m_stylus.contact = false;
+ 		m_stylus.button = false;

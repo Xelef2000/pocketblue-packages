@@ -1,0 +1,10 @@
+[Unit]
+Description=Map the Surface Duo 2 Pen to the active display topology
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/surface-duo2-pen-output
+
+[Install]
+WantedBy=graphical-session.target

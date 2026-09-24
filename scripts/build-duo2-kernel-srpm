@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+src="$repo/surface-duo2/kernel"
+commit=2f1baf1fc8929e6c48370be543ad028ac7ad4131
+archive="linux-$commit.tar.gz"
+work=$(mktemp -d "${TMPDIR:-/tmp}/duo2-kernel-rpm.XXXXXX")
+mkdir -p "$work/SOURCES"
+if [[ $# -gt 1 ]]; then
+    echo "Usage: $0 [existing-upstream-archive]" >&2
+    exit 2
+elif [[ $# -eq 1 ]]; then
+    cp -- "$1" "$work/SOURCES/$archive"
+else
+    curl --fail --location --retry 3 \
+      "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/snapshot/$archive" \
+      --output "$work/SOURCES/$archive"
+fi
+for name in candidate.patch kernel-r69.config fedora.config qcom-ssc-hinge-iio.c hinge.Makefile SHA512SUMS README.md; do
+    cp -- "$src/$name" "$work/SOURCES/$name"
+done
+(cd "$work/SOURCES" && sha512sum -c SHA512SUMS)
+rpmbuild -bs --target aarch64 --define "_topdir $work" "$src/kernel-surface-duo2.spec"
+printf '\nSRPM retained at: %s\n' "$work"/SRPMS/*.src.rpm

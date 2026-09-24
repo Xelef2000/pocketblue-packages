@@ -1,0 +1,135 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] d6: share pen proximity across split workers
+
+The Duo 2 runs two heatmap decoders and one pen decoder. The upstream
+DisableOnStylus state is process-local, so share proximity with an advisory
+lock. Locks are released automatically if the pen worker exits, avoiding stale
+palm rejection after a crash or suspend restart.
+---
+ src/apps/daemon/daemon.hpp | 67 +++++++++++++++++++++++++++++++++++++++-------
+ 1 file changed, 58 insertions(+), 9 deletions(-)
+
+diff --git a/src/apps/daemon/daemon.hpp b/src/apps/daemon/daemon.hpp
+index d11f2c5..3ee8637 100644
+--- a/src/apps/daemon/daemon.hpp
++++ b/src/apps/daemon/daemon.hpp
+@@ -16,7 +16,10 @@
+ #include <spdlog/spdlog.h>
+ 
+ #include <cstdlib>
++#include <fcntl.h>
+ #include <string_view>
++#include <sys/file.h>
++#include <unistd.h>
+ #include <vector>
+ 
+ namespace iptsd::apps::daemon {
+@@ -29,24 +32,46 @@ private:
+ 	// The stylus device.
+ 	std::optional<StylusDevice> m_stylus = std::nullopt;
+ 
++	// Surface Duo 2 decoder role and cross-process pen proximity lock.
++	bool m_d6_touch_worker = false;
++	bool m_d6_pen_worker = false;
++	int m_d6_pen_lock_fd = -1;
++
+ public:
+ 	Daemon(const core::Config &config, const core::DeviceInfo &info)
+ 		: core::Application(config, info)
+ 	{
+ 		const char *role = std::getenv("IPTSD_D6_PANEL");
+ 		const std::string_view d6_role = role == nullptr ? "" : role;
+-		const bool d6_touch_worker = d6_role == "left" || d6_role == "right";
+-		const bool d6_pen_worker = d6_role == "pen";
++		m_d6_touch_worker = d6_role == "left" || d6_role == "right";
++		m_d6_pen_worker = d6_role == "pen";
+ 
+-		const bool create_touch = !d6_pen_worker &&
++		const bool create_touch = !m_d6_pen_worker &&
+ 			((m_info.is_touchscreen() && !m_config.touchscreen_disable) ||
+ 			 (m_info.is_touchpad() && !m_config.touchpad_disable));
+ 
+ 		if (create_touch)
+ 			m_touch.emplace(config, info);
+ 
+-		if (m_info.is_touchscreen() && !m_config.stylus_disable && !d6_touch_worker)
++		if (m_info.is_touchscreen() && !m_config.stylus_disable && !m_d6_touch_worker)
+ 			m_stylus.emplace(config, info);
++
++		if ((m_d6_touch_worker || m_d6_pen_worker) &&
++		    m_config.touchscreen_disable_on_stylus) {
++			m_d6_pen_lock_fd = ::open("/run/iptsd-duo2-pen.lock",
++			                              O_CREAT | O_RDWR | O_CLOEXEC,
++			                              0644);
++			if (m_d6_pen_lock_fd < 0)
++				spdlog::warn("Could not open Duo 2 pen proximity lock");
++		}
++	}
++
++	~Daemon() override
++	{
++		if (m_d6_pen_lock_fd >= 0) {
++			::flock(m_d6_pen_lock_fd, LOCK_UN);
++			::close(m_d6_pen_lock_fd);
++		}
+ 	}
+ 
+ 	void on_start() override
+@@ -66,6 +91,17 @@ public:
+ 		if (!m_touch.has_value())
+ 			return;
+ 
++		if (m_config.touchscreen_disable_on_stylus && m_d6_touch_worker) {
++			if (this->d6_pen_in_proximity()) {
++				if (m_touch->enabled())
++					m_touch->disable();
++				return;
++			}
++
++			if (!m_touch->enabled())
++				m_touch->enable();
++		}
++
+ 		// Enable the touchscreen if it was disabled by a stylus that is no longer active.
+ 		if (m_config.touchscreen_disable_on_stylus && m_stylus.has_value()) {
+ 			if (!m_stylus->active() && !m_touch->enabled())
+@@ -88,6 +124,9 @@ public:
+ 		if (!m_stylus.has_value())
+ 			return;
+ 
++		if (m_config.touchscreen_disable_on_stylus && m_d6_pen_worker)
++			this->set_d6_pen_proximity(stylus.proximity);
++
+ 		if (m_config.touchscreen_disable_on_stylus && m_touch.has_value()) {
+ 			if (m_touch->enabled())
+ 				m_touch->disable();
+@@ -95,6 +134,27 @@ public:
+ 
+ 		m_stylus->update(stylus);
+ 	}
++
++private:
++	[[nodiscard]] bool d6_pen_in_proximity() const
++	{
++		if (m_d6_pen_lock_fd < 0)
++			return false;
++
++		if (::flock(m_d6_pen_lock_fd, LOCK_SH | LOCK_NB) < 0)
++			return true;
++
++		::flock(m_d6_pen_lock_fd, LOCK_UN);
++		return false;
++	}
++
++	void set_d6_pen_proximity(const bool proximity) const
++	{
++		if (m_d6_pen_lock_fd < 0)
++			return;
++
++		::flock(m_d6_pen_lock_fd, proximity ? LOCK_EX : LOCK_UN);
++	}
+ };
+ 
+ } // namespace iptsd::apps::daemon
+-- 
+2.51.0

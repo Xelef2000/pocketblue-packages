@@ -1,0 +1,28 @@
+hexagonfs: retry final directories read-only
+
+Some DSP opendir calls omit a trailing slash, so the final path component is
+not marked as a directory by the path walker. Retry EISDIR as a read-only
+directory instead of failing an otherwise valid mapped opendir.
+
+--- a/hexagonrpcd/hexagonfs_mapped.c
++++ b/hexagonrpcd/hexagonfs_mapped.c
+@@ -55,6 +55,9 @@ static int mapped_from_dirent(const void *dirent_data, bool dir, void **fd_data)
+ 		flags |= O_DIRECTORY;
+ 
+ 	ctx->fd = open(name, flags);
++	if (ctx->fd == -1 && errno == EISDIR && !dir)
++		ctx->fd = open(name, O_RDONLY | O_DIRECTORY);
++
+ 	if (ctx->fd == -1) {
+ 		ret = -errno;
+ 		goto err;
+@@ -105,6 +105,9 @@ static int mapped_openat(struct hexagonfs_fd *dir,
+ 		flags |= O_DIRECTORY;
+ 
+ 	ctx->fd = openat(dir_ctx->fd, segment, flags);
++	if (ctx->fd == -1 && errno == EISDIR && !expect_dir)
++		ctx->fd = openat(dir_ctx->fd, segment, O_RDONLY | O_DIRECTORY);
++
+ 	if (ctx->fd == -1) {
+ 		ret = -errno;
+ 		goto err_free_fd;

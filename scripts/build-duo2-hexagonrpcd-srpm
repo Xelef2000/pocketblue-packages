@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+package="$repo/surface-duo2/hexagonrpcd"
+work=$(mktemp -d "${TMPDIR:-/tmp}/duo2-hexagon-rpm.XXXXXX")
+mkdir -p "$work/SOURCES"
+cp "$package/"*.patch "$package/10-fastrpc.rules" "$package/fastrpc.sysusers" "$work/SOURCES/"
+curl --fail --location --retry 3 \
+    https://github.com/linux-msm/hexagonrpc/archive/refs/tags/v0.4.0.tar.gz \
+    --output "$work/SOURCES/hexagonrpc-0.4.0.tar.gz"
+python3 - "$package/sources.sha256.json" "$work/SOURCES" <<'PY'
+import hashlib, json, pathlib, sys
+manifest, root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+for name, digest in json.loads(manifest.read_text()).items():
+    if hashlib.sha256((root / name).read_bytes()).hexdigest() != digest:
+        raise SystemExit(f"Source checksum mismatch: {name}")
+    print(f"{name}: OK")
+PY
+rpmbuild -bp --nodeps --target aarch64 --define "_topdir $work" "$package/hexagonrpcd-surface-duo2.spec"
+rpmbuild -bs --target aarch64 --define "_topdir $work" "$package/hexagonrpcd-surface-duo2.spec"
+printf '\nSRPM retained at: %s\n' "$work"/SRPMS/*.src.rpm

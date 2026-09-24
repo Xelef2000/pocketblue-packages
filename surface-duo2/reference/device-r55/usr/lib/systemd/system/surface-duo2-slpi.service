@@ -1,0 +1,16 @@
+[Unit]
+Description=Surface Duo 2 Qualcomm SLPI sensor subsystem
+Before=ssc-hinge-iio.service
+ConditionPathExists=/sys/class/remoteproc
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/hexagonrpcd -f /dev/fastrpc-sdsp -d sdsp -s -R /usr/share/qcom/sm8350/Microsoft/surface-duo2
+ExecStartPost=/usr/libexec/surface-duo2-remoteproc-state slpi start
+ExecStopPost=/usr/libexec/surface-duo2-remoteproc-state slpi stop
+Restart=on-failure
+RestartSec=2
+TimeoutStartSec=45
+
+[Install]
+WantedBy=multi-user.target

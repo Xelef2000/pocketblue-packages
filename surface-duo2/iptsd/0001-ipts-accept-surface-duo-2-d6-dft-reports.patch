@@ -1,0 +1,45 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] ipts: accept Surface Duo 2 D6 DFT reports
+
+The Microsoft D6 controller in Surface Duo 2 uses the normal nested IPTS
+report-frame format for raw pen DFT data, but carries complete data in six
+vendor-defined HID reports that the descriptor does not classify as touch
+data. Allow those complete reports through the existing parser. Do not admit
+the controller's smaller transition/fragment reports, which use different
+framing.
+---
+ src/ipts/device.hpp | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/src/ipts/device.hpp b/src/ipts/device.hpp
+index b31c4ff..27df9af 100644
+--- a/src/ipts/device.hpp
++++ b/src/ipts/device.hpp
+@@ -192,6 +192,27 @@ public:
+ 		if (buffer.empty())
+ 			return false;
+ 
++		/*
++		 * Surface Duo 2's Microsoft D6 controller wraps standard IPTS report
++		 * frames in six vendor-defined HID reports that its descriptor does not
++		 * mark as touch data.  Let the normal IPTS parser consume the complete
++		 * DFT packets; the smaller transition/fragment reports use another
++		 * framing and must not be passed through here.
++		 */
++		if (m_hid->vendor() == 0x045e && m_hid->product() == 0x0c1d) {
++			switch (buffer[0]) {
++			case 0x0b:
++			case 0x0d:
++			case 0x1a:
++			case 0x3d:
++			case 0x3f:
++			case 0x4c:
++				return true;
++			default:
++				break;
++			}
++		}
++
+ 		return std::any_of(
+ 			m_touch_data_reports.cbegin(),
+ 			m_touch_data_reports.cend(),

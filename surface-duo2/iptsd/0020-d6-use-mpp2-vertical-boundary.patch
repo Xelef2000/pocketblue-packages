@@ -1,0 +1,49 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] dft: trial independently guarded MPP2 vertical boundary position
+
+Reuse the previous-group/50ms cache without adding vertical smoothing.
+Keep primary coordinates for tilt and retain primary event cadence, geometry,
+contact and horizontal behavior. Invalid primary position still lifts.
+
+--- a/src/core/generic/dft.hpp
++++ b/src/core/generic/dft.hpp
+@@ -29,3 +29,4 @@
+ 	D6EdgeFilter m_d6_edge_filter;
+ 	D6Mpp2Boundary m_d6_mpp2_boundary;
++	D6Mpp2Boundary m_d6_mpp2_vertical;
+ 
+@@ -253,3 +254,8 @@
+ 			x = m_d6_edge_filter.update(x, truncated, row.first, dft.group);
++			const auto &vertical = dft.x[0];
++			const bool vertical_edge =
++				(vertical.real[3] == 0 && vertical.imag[3] == 0) ||
++				(vertical.real[5] == 0 && vertical.imag[5] == 0);
++			y = m_d6_mpp2_vertical.select(y, vertical_edge, vertical.first + 256 * row.first, dft.group);
+ 		}
+ 
+@@ -376,2 +382,3 @@
+ 			m_d6_mpp2_boundary.reset();
++			m_d6_mpp2_vertical.reset();
+ 			if (m_stylus.proximity && !dft.x.empty() && !dft.y.empty() &&
+@@ -394,4 +401,17 @@
+ 					m_d6_mpp2_boundary.capture(dft.group, m_group, row.first, x);
+ 				}
++				const auto &vertical = dft.x[0];
++				const bool vertical_edge =
++					(vertical.real[3] == 0 && vertical.imag[3] == 0) ||
++					(vertical.real[5] == 0 && vertical.imag[5] == 0);
++				if (vertical_edge && m_info.meta->rows > 1 &&
++				    std::isfinite(this->interpolate_position(row, true))) {
++					f64 y = this->interpolate_position(vertical, false, true) /
++					        (m_info.meta->rows - 1);
++					if (m_config.invert_y)
++						y = 1 - y;
++					m_d6_mpp2_vertical.capture(dft.group, m_group,
++					                            vertical.first + 256 * row.first, y);
++				}
+ 			}
+ 		}
+@@ -558,2 +578,3 @@
+ 		m_d6_mpp2_boundary.reset();
++		m_d6_mpp2_vertical.reset();
+ 		m_stylus.proximity = false;

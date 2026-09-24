@@ -1,0 +1,215 @@
+hexagonfs: write existing sensor registry files
+
+The sensors PD rewrites its registry during startup. Add mapped-file writes
+and expose its temp.json scratch path in the virtual registry directory.
+
+diff --git a/hexagonrpcd/apps_std.c b/hexagonrpcd/apps_std.c
+index 7fb0e04..8325e36 100644
+--- a/hexagonrpcd/apps_std.c
++++ b/hexagonrpcd/apps_std.c
+@@ -124,7 +124,7 @@ static uint32_t apps_std_fwrite(void *data,
+ 			        const struct fastrpc_io_buffer *inbufs,
+ 			        struct fastrpc_io_buffer *outbufs)
+ {
+-	// struct apps_std_ctx *ctx = data;
++	struct apps_std_ctx *ctx = data;
+ 	const struct {
+ 		uint32_t fd;
+ 		uint32_t buf_size;
+@@ -136,7 +136,11 @@ static uint32_t apps_std_fwrite(void *data,
+ 	} *first_out = outbufs[0].p;
+ 	ssize_t ret;
+ 
+-	ret = 0;
++	ret = hexagonfs_write(ctx->fds, first_in->fd, first_in->buf_size, buf);
++	if (ret < 0) {
++		fprintf(stderr, "Could not write file: %s\n", strerror(-ret));
++		return AEE_EFAILED;
++	}
+ #ifdef HEXAGONRPC_VERBOSE
+ 	printf("write(%u, %u) -> %ld\n", first_in->fd,
+ 					 first_in->buf_size,
+@@ -148,20 +152,10 @@ static uint32_t apps_std_fwrite(void *data,
+ 	printf("\n");
+ #endif
+ 
+-	const uint8_t fake_buf_dir[] = {0x44, 0x49, 0x52}; // "DIR"
+-	const uint8_t fake_buf_version3[] = {0x76, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x3d, 0x33}; // "version=3"
+-	if ((first_in->buf_size == 3 && memcmp(buf, fake_buf_dir, 3) == 0) ||
+-		(first_in->buf_size == 9 && memcmp(buf, fake_buf_version3, 9) == 0)) {
+-
+-		first_out->written = first_in->buf_size;
+-		first_out->is_eof = 0;
+-
+-		printf("WARNING: Faking successful fwrite call for \"%s\"!\n", buf);
+-
+-		return 0;
+-	}
++	first_out->written = ret;
++	first_out->is_eof = 0;
+ 
+-	return AEE_EFAILED;
++	return 0;
+ }
+ 
+ static uint32_t apps_std_fseek(void *data,
+diff --git a/hexagonrpcd/hexagonfs.c b/hexagonrpcd/hexagonfs.c
+index bd9f353..85912ed 100644
+--- a/hexagonrpcd/hexagonfs.c
++++ b/hexagonrpcd/hexagonfs.c
+@@ -244,6 +244,24 @@ ssize_t hexagonfs_read(struct hexagonfs_fd **fds, int fileno, size_t size, void
+ 	return fd->ops->read(fd, size, ptr);
+ }
+ 
++ssize_t hexagonfs_write(struct hexagonfs_fd **fds, int fileno, size_t size,
++			const void *ptr)
++{
++	struct hexagonfs_fd *fd;
++
++	if (fileno < 0 || fileno >= HEXAGONFS_MAX_FD)
++		return -EBADF;
++
++	fd = fds[fileno];
++	if (fd == NULL)
++		return -EBADF;
++
++	if (fd->ops->write == NULL)
++		return -ENOSYS;
++
++	return fd->ops->write(fd, size, ptr);
++}
++
+ int hexagonfs_readdir(struct hexagonfs_fd **fds, int fileno, size_t ent_size, char *ent)
+ {
+ 	struct hexagonfs_fd *fd;
+diff --git a/hexagonrpcd/hexagonfs.h b/hexagonrpcd/hexagonfs.h
+index 7682604..f932ac2 100644
+--- a/hexagonrpcd/hexagonfs.h
++++ b/hexagonrpcd/hexagonfs.h
+@@ -40,6 +40,7 @@ struct hexagonfs_file_ops {
+ 		      struct hexagonfs_fd **out);
+ 	int (*readdir)(struct hexagonfs_fd *fd, size_t size, char *out);
+ 	ssize_t (*read)(struct hexagonfs_fd *fd, size_t size, void *ptr);
++	ssize_t (*write)(struct hexagonfs_fd *fd, size_t size, const void *ptr);
+ 	int (*stat)(struct hexagonfs_fd *fd, struct stat *stats);
+ 	int (*seek)(struct hexagonfs_fd *fd, off_t off, int whence);
+ };
+@@ -77,5 +78,7 @@ int hexagonfs_fstat(struct hexagonfs_fd **fds, int fileno, struct stat *stats);
+ int hexagonfs_lseek(struct hexagonfs_fd **fds, int fileno, off_t pos, int whence);
+ int hexagonfs_readdir(struct hexagonfs_fd **fds, int fileno, size_t size, char *name);
+ ssize_t hexagonfs_read(struct hexagonfs_fd **fds, int fileno, size_t size, void *ptr);
++ssize_t hexagonfs_write(struct hexagonfs_fd **fds, int fileno, size_t size,
++			const void *ptr);
+ 
+ #endif
+diff --git a/hexagonrpcd/hexagonfs_mapped.c b/hexagonrpcd/hexagonfs_mapped.c
+index fd28c8c..9098fef 100644
+--- a/hexagonrpcd/hexagonfs_mapped.c
++++ b/hexagonrpcd/hexagonfs_mapped.c
+@@ -51,7 +51,7 @@ static int mapped_from_dirent(const void *dirent_data, bool dir, void **fd_data)
+ {
+ 	struct mapped_ctx *ctx;
+ 	const char *name = dirent_data;
+-	int flags = O_RDONLY;
++	int flags = dir ? O_RDONLY : O_RDWR;
+ 	int ret;
+ 
+ 	ctx = malloc(sizeof(struct mapped_ctx));
+@@ -86,7 +86,7 @@ static int mapped_openat(struct hexagonfs_fd *dir,
+ 	struct mapped_ctx *dir_ctx = dir->data;
+ 	struct hexagonfs_fd *fd;
+ 	struct mapped_ctx *ctx;
+-	int flags = O_RDONLY;
++	int flags = expect_dir ? O_RDONLY : O_RDWR;
+ 	int ret;
+ 
+ 	ctx = malloc(sizeof(struct mapped_ctx));
+@@ -138,6 +138,18 @@ static ssize_t mapped_read(struct hexagonfs_fd *fd, size_t size, void *out)
+ 	return ret;
+ }
+ 
++static ssize_t mapped_write(struct hexagonfs_fd *fd, size_t size, const void *in)
++{
++	struct mapped_ctx *ctx = fd->data;
++	ssize_t ret;
++
++	ret = write(ctx->fd, in, size);
++	if (ret < 0)
++		return -errno;
++
++	return ret;
++}
++
+ static int mapped_readdir(struct hexagonfs_fd *fd, size_t size, char *out)
+ {
+ 	struct mapped_ctx *ctx = fd->data;
+@@ -327,6 +339,7 @@ struct hexagonfs_file_ops hexagonfs_mapped_ops = {
+ 	.from_dirent = mapped_from_dirent,
+ 	.openat = mapped_openat,
+ 	.read = mapped_read,
++	.write = mapped_write,
+ 	.readdir = mapped_readdir,
+ 	.seek = mapped_seek,
+ 	.stat = mapped_stat,
+@@ -337,6 +350,7 @@ struct hexagonfs_file_ops hexagonfs_mapped_or_empty_ops = {
+ 	.from_dirent = mapped_or_empty_from_dirent,
+ 	.openat = mapped_or_empty_openat,
+ 	.read = mapped_or_empty_read,
++	.write = mapped_write,
+ 	.readdir = mapped_or_empty_readdir,
+ 	.seek = mapped_or_empty_seek,
+ 	.stat = mapped_or_empty_stat,
+@@ -347,6 +361,7 @@ struct hexagonfs_file_ops hexagonfs_mapped_sysfs_ops = {
+ 	.from_dirent = mapped_from_dirent,
+ 	.openat = mapped_openat,
+ 	.read = mapped_read,
++	.write = mapped_write,
+ 	.readdir = mapped_readdir,
+ 	.seek = mapped_seek,
+ 	.stat = mapped_sysfs_stat,
+diff --git a/hexagonrpcd/rpcd_builder.c b/hexagonrpcd/rpcd_builder.c
+index 1a63383..5f1573d 100644
+--- a/hexagonrpcd/rpcd_builder.c
++++ b/hexagonrpcd/rpcd_builder.c
+@@ -112,7 +112,7 @@ static struct hexagonfs_dirent *hfs_map_or_empty(const char *name, const char *p
+  */
+ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ {
+-	char *acdbdata, *dsp_libs, *sns_cfg, *sns_reg, *sns_reg_version, *sns_reg_config, *socinfo;
++	char *acdbdata, *dsp_libs, *sns_cfg, *sns_reg, *sns_reg_version, *sns_reg_config, *sns_temp, *socinfo;
+ 	size_t n_prefix;
+ 	struct hexagonfs_dirent *persist_dir, *vendor_dir;
+ 
+@@ -123,6 +123,7 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ 	sns_reg = malloc(n_prefix + strlen(SENSORS_REGISTRY) + 1);
+ 	sns_reg_version = malloc(n_prefix + strlen(SNS_REG_VERSION) + 1);
+ 	sns_reg_config = malloc(n_prefix + strlen(SNS_REG_CONFIG) + 1);
++	sns_temp = malloc(n_prefix + strlen("/sensors/temp.json") + 1);
+ 	socinfo = malloc(n_prefix + strlen(SYSFS_SOCINFO) + 1);
+ 
+ 	dsp_libs = malloc(n_prefix + strlen(DSP_LIBS) + strlen(dsp) + 1);
+@@ -152,6 +153,11 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ 		strcat(sns_reg_config, SNS_REG_CONFIG);
+ 	}
+ 
++	if (sns_temp != NULL) {
++		strcpy(sns_temp, prefix);
++		strcat(sns_temp, "/sensors/temp.json");
++	}
++
+ 	if (socinfo != NULL) {
+ 		strcpy(socinfo, prefix);
+ 		strcat(socinfo, SYSFS_SOCINFO);
+@@ -169,9 +175,10 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ 	 */
+ 	persist_dir = hfs_mkdir("persist", 1,
+ 				hfs_mkdir("sensors", 1,
+-					hfs_mkdir("registry", 2,
++					hfs_mkdir("registry", 3,
+ 						hfs_map("registry", sns_reg),
+-						hfs_map("sns_reg_version", sns_reg_version)
++						hfs_map("sns_reg_version", sns_reg_version),
++						hfs_map("temp.json", sns_temp)
+ 					)
+ 				)
+ 		      );

@@ -1,0 +1,16 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+import argparse
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--compatible-file", type=Path,
+                    default=Path("/sys/firmware/devicetree/base/compatible"))
+args = parser.parse_args()
+try:
+    compatible = args.compatible_file.read_bytes().split(b"\0")
+except OSError:
+    raise SystemExit(1)
+if b"microsoft,surface-duo2" not in compatible:
+    raise SystemExit(1)
+print("SURFACE_DUO2=1")

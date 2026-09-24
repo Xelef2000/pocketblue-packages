@@ -1,0 +1,41 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] dft: trial light EMA only at D6 sensor corners
+
+Keep r26 reconstruction. Apply a bounded-history EMA after tilt and coordinate
+clamping only when both sensor axes are truncated. Reset on lift, group gap,
+window change or elapsed-time discontinuity. Other devices/edges pass through.
+
+--- a/src/core/generic/dft.hpp
++++ b/src/core/generic/dft.hpp
+@@ -7,6 +7,7 @@
+ #include "device.hpp"
+ #include "d6-edge-filter.hpp"
+ #include "d6-mpp2-boundary.hpp"
++#include "d6-corner-filter.hpp"
+ 
+ #include <common/casts.hpp>
+ #include <ipts/metadata.hpp>
+@@ -29,6 +30,7 @@
+ 	D6EdgeFilter m_d6_edge_filter;
+ 	D6Mpp2Boundary m_d6_mpp2_boundary;
+ 	D6Mpp2Boundary m_d6_mpp2_vertical;
++	D6CornerFilter m_d6_corner_filter;
+ 
+ 	// The current state of the DFT stylus.
+ 	ipts::samples::Stylus m_stylus;
+@@ -260,3 +262,7 @@
+ 			y = m_d6_mpp2_vertical.select(y, vertical_edge, vertical.first + 256 * row.first, dft.group);
++			x = std::clamp(x, 0.0, 1.0);
++			y = std::clamp(y, 0.0, 1.0);
++			m_d6_corner_filter.update(x, y, truncated && vertical_edge,
++			                         vertical.first + 256 * row.first, dft.group);
+ 		}
+ 
+@@ -567,6 +573,7 @@
+ 		m_d6_edge_filter.reset();
+ 		m_d6_mpp2_boundary.reset();
+ 		m_d6_mpp2_vertical.reset();
++		m_d6_corner_filter.reset();
+ 		m_stylus.proximity = false;
+ 		m_stylus.contact = false;
+ 		m_stylus.button = false;

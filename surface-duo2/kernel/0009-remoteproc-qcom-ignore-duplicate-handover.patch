@@ -1,0 +1,28 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] remoteproc: qcom: Treat repeated handover IRQs as idempotent
+
+Microsoft's SM8350 SLPI firmware repeatedly toggles the SMP2P proxy-unvote bit
+for roughly a minute after boot.  Downstream names this interrupt
+"qcom,proxy-unvote" and tolerates the repeated notifications.  Mainline maps
+the same bit to the Q6v5 handover interrupt, performs the required resource
+handover on the first edge, then emits an error for every later edge.
+
+The resource release is intentionally one-shot and is already guarded by
+handover_issued.  Return quietly for subsequent notifications so a normal SLPI
+boot does not flood the kernel log with hundreds of false errors.
+
+diff --git a/drivers/remoteproc/qcom_q6v5.c b/drivers/remoteproc/qcom_q6v5.c
+--- a/drivers/remoteproc/qcom_q6v5.c
++++ b/drivers/remoteproc/qcom_q6v5.c
+@@ -164,10 +164,8 @@ static irqreturn_t q6v5_handover_interrupt(int irq, void *data)
+ {
+ 	struct qcom_q6v5 *q6v5 = data;
+ 
+-	if (q6v5->handover_issued) {
+-		dev_err(q6v5->dev, "Handover signaled, but it already happened\n");
++	if (q6v5->handover_issued)
+ 		return IRQ_HANDLED;
+-	}
+ 
+ 	if (q6v5->handover)
+ 		q6v5->handover(q6v5);

@@ -1,0 +1,486 @@
+diff --git a/data/meson.build b/data/meson.build
+index 76dc22b..7f04c83 100644
+--- a/data/meson.build
++++ b/data/meson.build
+@@ -27,6 +27,7 @@ msgs = [
+   'sensor-magnetometer',
+   'sensor-rotationvector',
+   'sensor-gyroscope',
++  'sensor-hinge',
+ ]
+ sources_gen = []
+ headers_gen = []
+diff --git a/work/libssc/data/ssc-sensor-hinge.proto b/data/ssc-sensor-hinge.proto
+new file mode 100644
+index 0000000..139b58d
+--- /dev/null
++++ b/data/ssc-sensor-hinge.proto
+@@ -0,0 +1,17 @@
++/*
++ * Surface Duo 2 hinge-angle messages carried by Qualcomm SSC.
++ *
++ * The response follows the stock sns_hinge_angle.proto event. Runtime testing
++ * shows that this firmware accepts the standard on-change config request
++ * (message 514), despite the recovered proto documenting message 512.
++ */
++syntax = "proto2";
++
++message SscHingeConfig {
++	repeated int32 rigid_body = 1;
++}
++
++message SscHingeResponse {
++	repeated float angle = 1;
++	required int32 accuracy = 2;
++}
+diff --git a/libssc.map b/libssc.map
+index d5a2ee2..caaaf13 100644
+--- a/libssc.map
++++ b/libssc.map
+@@ -70,6 +70,16 @@ LIBSSC_0.4.0 {
+ 		ssc_sensor_light_get_type;
+ 		ssc_sensor_magnetometer_get_type;
+ 		ssc_sensor_proximity_get_type;
++		ssc_sensor_hinge_new;
++		ssc_sensor_hinge_new_finish;
++		ssc_sensor_hinge_new_sync;
++		ssc_sensor_hinge_open;
++		ssc_sensor_hinge_open_finish;
++		ssc_sensor_hinge_open_sync;
++		ssc_sensor_hinge_close;
++		ssc_sensor_hinge_close_finish;
++		ssc_sensor_hinge_close_sync;
++		ssc_sensor_hinge_get_type;
+ 		ssc_sensor_error_quark;
+ 	local:
+ 		*;
+diff --git a/src/libssc-cli-private.h b/src/libssc-cli-private.h
+index e210167..3bafb61 100644
+--- a/src/libssc-cli-private.h
++++ b/src/libssc-cli-private.h
+@@ -36,6 +36,7 @@
+ #include "libssc-sensor-magnetometer.h"
+ #include "libssc-sensor-compass.h"
+ #include "libssc-sensor-gyroscope.h"
++#include "libssc-sensor-hinge.h"
+ 
+ typedef struct {
+ 	GMainLoop *loop;
+diff --git a/src/libssc-cli.c b/src/libssc-cli.c
+index 5560862..01a2759 100644
+--- a/src/libssc-cli.c
++++ b/src/libssc-cli.c
+@@ -24,6 +24,28 @@
+ #define OPEN_FAIL_EXIT_CODE -3
+ #define CLOSE_FAIL_EXIT_CODE -4
+ 
++static gboolean
++hinge_close_cb (SSCSensorHinge *self)
++{
++	g_autoptr (GError) err = NULL;
++
++	if (!ssc_sensor_hinge_close_sync (self, NULL, &err))
++		g_printf ("Unable to close hinge sensor: %s\n",
++			  err ? err->message : "UNKNOWN");
++	exit (0);
++	return G_SOURCE_REMOVE;
++}
++
++static void
++hinge_measurement (SSCSensorHinge *sensor, gfloat angle, gint accuracy,
++		   gpointer user_data)
++{
++	g_printf ("Hinge angle: %.2f degrees (accuracy %d)\n", angle, accuracy);
++	fflush (stdout);
++}
++
++/*****************************************************************************/
++
+ static gboolean
+ compass_close_cb (SSCSensorCompass *self)
+ {
+@@ -168,7 +190,7 @@ int main(int argc, char *argv[])
+ 	const GOptionEntry options[] = {
+ 		{ "version", 0, 0, G_OPTION_ARG_NONE, &print_version, "Print version information and exit.", NULL },
+ 		{ "debug", 'v', 0, G_OPTION_ARG_NONE, &debug, "Enable debug logs.", NULL },
+-		{ "sensor", 0, 0, G_OPTION_ARG_STRING, &sensor_str, "Enable a sensor. Supported sensors: 'proximity', 'light', 'accelerometer', 'magnetometer', 'compass'", NULL },
++		{ "sensor", 0, 0, G_OPTION_ARG_STRING, &sensor_str, "Enable a sensor. Supported sensors include 'hinge', 'proximity', 'light', 'accelerometer', 'magnetometer', 'compass'", NULL },
+ 		{ "timeout", 0, 0, G_OPTION_ARG_INT64, &timeout, "Number of seconds before this will timeout [default 10]", NULL },
+ 		{ NULL, 0, 0, G_OPTION_ARG_NONE, NULL, NULL, NULL }
+ 	};
+@@ -199,7 +221,22 @@ int main(int argc, char *argv[])
+ 
+ 	g_info("libssc %d.%d.%d starting", LIBSSC_MAJOR_VERSION, LIBSSC_MINOR_VERSION, LIBSSC_PATCH_VERSION);
+ 
+-	if (g_strcmp0 (sensor_str, "proximity") == 0) {
++	if (g_strcmp0 (sensor_str, "hinge") == 0) {
++		SSCSensorHinge *hinge = ssc_sensor_hinge_new_sync (NULL, &err);
++		if (!hinge) {
++			g_printf ("Unable to initialize hinge sensor: %s\n",
++				  err ? err->message : "UNKNOWN");
++			return INIT_FAIL_EXIT_CODE;
++		}
++		g_signal_connect (hinge, "measurement",
++				  G_CALLBACK (hinge_measurement), NULL);
++		if (!ssc_sensor_hinge_open_sync (hinge, NULL, &err)) {
++			g_printf ("Unable to open hinge sensor: %s\n",
++				  err ? err->message : "UNKNOWN");
++			return OPEN_FAIL_EXIT_CODE;
++		}
++		g_timeout_add_seconds (timeout, (GSourceFunc)hinge_close_cb, hinge);
++	} else if (g_strcmp0 (sensor_str, "proximity") == 0) {
+ 		SSCSensorProximity *proximity = ssc_sensor_proximity_new_sync (NULL, &err);
+ 		if (!proximity) {
+ 			g_printf ("Unable to initialize proximity sensor: %s\n", err ? err->message : "UNKNOWN");
+@@ -290,7 +327,7 @@ int main(int argc, char *argv[])
+ 		}
+ 		g_timeout_add_seconds (timeout, (GSourceFunc)gyroscope_close_cb, gyroscope);
+ 	} else {
+-		g_printf ("Specify a supported sensor: 'proximity', 'light', 'accelerometer', 'magnetometer', 'compass', 'gyroscope'\n");
++		g_printf ("Specify a supported sensor: 'hinge', 'proximity', 'light', 'accelerometer', 'magnetometer', 'compass', 'gyroscope'\n");
+ 		return GENERAL_FAIL_EXIT_CODE;
+ 	}
+ 
+diff --git a/work/libssc/src/libssc-sensor-hinge.c b/src/libssc-sensor-hinge.c
+new file mode 100644
+index 0000000..36c42da
+--- /dev/null
++++ b/src/libssc-sensor-hinge.c
+@@ -0,0 +1,269 @@
++/*
++ * libssc hinge-angle sensor support
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "libssc-client-private.h"
++#include "libssc-common-private.h"
++#include "ssc-common.pb-c.h"
++#include "ssc-sensor-hinge.pb-c.h"
++#include "libssc-sensor-hinge.h"
++
++#define SSC_MSG_REQUEST_HINGE_CONFIG 514 /* SNS_STD_ON_CHANGE_CONFIG */
++
++enum {
++	SIGNAL_MEASUREMENT,
++	N_SIGNALS
++};
++static guint signals[N_SIGNALS];
++
++typedef struct _SSCSensorHingePrivate {
++	guint report_id;
++} SSCSensorHingePrivate;
++
++typedef struct {
++	SSCSensorHinge *sensor;
++	gfloat angle;
++	gint accuracy;
++} SignalContext;
++
++G_DEFINE_TYPE_WITH_CODE (SSCSensorHinge, ssc_sensor_hinge, SSC_TYPE_SENSOR,
++			 G_ADD_PRIVATE (SSCSensorHinge))
++
++static void
++signal_context_free (SignalContext *ctx)
++{
++	g_slice_free (SignalContext, ctx);
++}
++
++static gboolean
++emit_signal (gpointer user_data)
++{
++	SignalContext *ctx = user_data;
++
++	g_signal_emit (ctx->sensor, signals[SIGNAL_MEASUREMENT], 0,
++		       ctx->angle, ctx->accuracy);
++	return G_SOURCE_REMOVE;
++}
++
++static void
++report_received (SSCClient *client, guint32 msg_id, guint64 uid_high,
++		 guint64 uid_low, GArray *buf, gpointer user_data)
++{
++	SSCSensorHinge *sensor = SSC_SENSOR_HINGE (user_data);
++	SscHingeResponse *msg;
++	SignalContext *ctx;
++	guint64 sensor_uid_low;
++	guint64 sensor_uid_high;
++
++	g_object_get (SSC_SENSOR (sensor),
++		      SSC_SENSOR_UID_HIGH, &sensor_uid_high,
++		      SSC_SENSOR_UID_LOW, &sensor_uid_low,
++		      NULL);
++
++	if (sensor_uid_high != uid_high || sensor_uid_low != uid_low ||
++	    msg_id != SSC_MSG_REPORT_MEASUREMENT)
++		return;
++
++	msg = ssc_hinge_response__unpack (NULL, buf->len,
++					  (const uint8_t *)buf->data);
++	if (!msg) {
++		g_warning ("Failed to unpack hinge-angle measurement");
++		return;
++	}
++
++	if (msg->n_angle >= 1 && msg->angle[0] >= 0.0 && msg->angle[0] <= 360.0) {
++		ctx = g_slice_new0 (SignalContext);
++		ctx->sensor = sensor;
++		ctx->angle = msg->angle[0];
++		ctx->accuracy = msg->accuracy;
++		g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, emit_signal, ctx,
++				 (GDestroyNotify)signal_context_free);
++	}
++
++	ssc_hinge_response__free_unpacked (msg, NULL);
++}
++
++static void
++hinge_close_ready (SSCSensor *sensor, GAsyncResult *result, gpointer user_data)
++{
++	GTask *task = G_TASK (user_data);
++	g_autoptr (GError) error = NULL;
++
++	if (!SSC_SENSOR_CLASS (ssc_sensor_hinge_parent_class)->close_finish (
++			sensor, result, &error)) {
++		g_task_return_error (task, g_steal_pointer (&error));
++		g_object_unref (task);
++		return;
++	}
++
++	g_task_return_boolean (task, TRUE);
++	g_object_unref (task);
++}
++
++gboolean
++ssc_sensor_hinge_close_finish (SSCSensorHinge *self, GAsyncResult *result,
++			       GError **error)
++{
++	return g_task_propagate_boolean (G_TASK (result), error);
++}
++
++void
++ssc_sensor_hinge_close (SSCSensorHinge *self, GCancellable *cancellable,
++			GAsyncReadyCallback callback, gpointer user_data)
++{
++	SSCSensorHingePrivate *priv;
++	SSCClient *client = NULL;
++	GTask *task;
++
++	task = g_task_new (self, cancellable, callback, user_data);
++	priv = ssc_sensor_hinge_get_instance_private (self);
++	g_object_get (SSC_SENSOR (self), SSC_SENSOR_CLIENT, &client, NULL);
++
++	if (priv->report_id) {
++		g_signal_handler_disconnect (client, priv->report_id);
++		priv->report_id = 0;
++	}
++
++	SSC_SENSOR_CLASS (ssc_sensor_hinge_parent_class)->close (
++		SSC_SENSOR (self), cancellable,
++		(GAsyncReadyCallback)hinge_close_ready, task);
++}
++
++gboolean
++ssc_sensor_hinge_close_sync (SSCSensorHinge *self, GCancellable *cancellable,
++			     GError **error)
++{
++	SyncContext ctx;
++	gboolean success;
++
++	ssc_common_init_sync_context (&ctx);
++	ssc_sensor_hinge_close (self, cancellable,
++				ssc_common_callback_sync_context, &ctx);
++	ssc_common_wait_sync_context (&ctx);
++	success = ssc_sensor_hinge_close_finish (self, ctx.result, error);
++	ssc_common_clear_sync_context (&ctx);
++	return success;
++}
++
++static void
++hinge_open_ready (SSCClient *client, GAsyncResult *result, gpointer user_data)
++{
++	GTask *task = G_TASK (user_data);
++	g_autoptr (GError) error = NULL;
++
++	if (!ssc_client_send_finish (client, result, &error)) {
++		g_task_return_error (task, g_steal_pointer (&error));
++		g_object_unref (task);
++		return;
++	}
++
++	g_task_return_boolean (task, TRUE);
++	g_object_unref (task);
++}
++
++gboolean
++ssc_sensor_hinge_open_finish (SSCSensorHinge *self, GAsyncResult *result,
++			      GError **error)
++{
++	return g_task_propagate_boolean (G_TASK (result), error);
++}
++
++void
++ssc_sensor_hinge_open (SSCSensorHinge *self, GCancellable *cancellable,
++		       GAsyncReadyCallback callback, gpointer user_data)
++{
++	SSCSensorHingePrivate *priv;
++	SSCClient *client = NULL;
++	SscHingeConfig config = SSC_HINGE_CONFIG__INIT;
++	g_autoptr (GArray) buf = NULL;
++	gint32 rigid_bodies[] = { 0, 1 };
++	guint64 uid_low;
++	guint64 uid_high;
++	GTask *task;
++
++	task = g_task_new (self, cancellable, callback, user_data);
++	priv = ssc_sensor_hinge_get_instance_private (self);
++	g_object_get (SSC_SENSOR (self),
++		      SSC_SENSOR_CLIENT, &client,
++		      SSC_SENSOR_UID_HIGH, &uid_high,
++		      SSC_SENSOR_UID_LOW, &uid_low,
++		      NULL);
++
++	priv->report_id = g_signal_connect (client, "report",
++					    G_CALLBACK (report_received), self);
++
++	config.n_rigid_body = G_N_ELEMENTS (rigid_bodies);
++	config.rigid_body = rigid_bodies;
++	buf = g_array_sized_new (FALSE, FALSE, 1,
++				 ssc_hinge_config__get_packed_size (&config));
++	g_array_set_size (buf, ssc_hinge_config__get_packed_size (&config));
++	ssc_hinge_config__pack (&config, (guint8 *)buf->data);
++
++	ssc_client_send (client, uid_high, uid_low,
++			 SSC_MSG_REQUEST_HINGE_CONFIG, buf, cancellable,
++			 (GAsyncReadyCallback)hinge_open_ready, task);
++}
++
++gboolean
++ssc_sensor_hinge_open_sync (SSCSensorHinge *self, GCancellable *cancellable,
++			    GError **error)
++{
++	SyncContext ctx;
++	gboolean success;
++
++	ssc_common_init_sync_context (&ctx);
++	ssc_sensor_hinge_open (self, cancellable,
++			       ssc_common_callback_sync_context, &ctx);
++	ssc_common_wait_sync_context (&ctx);
++	success = ssc_sensor_hinge_open_finish (self, ctx.result, error);
++	ssc_common_clear_sync_context (&ctx);
++	return success;
++}
++
++static void
++ssc_sensor_hinge_class_init (SSCSensorHingeClass *klass)
++{
++	signals[SIGNAL_MEASUREMENT] = g_signal_new (
++		"measurement", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_FIRST,
++		0, NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_FLOAT, G_TYPE_INT);
++}
++
++static void
++ssc_sensor_hinge_init (SSCSensorHinge *self)
++{
++}
++
++SSCSensorHinge *
++ssc_sensor_hinge_new_finish (GAsyncResult *result, GError **error)
++{
++	GObject *source = g_async_result_get_source_object (result);
++	GObject *sensor = g_async_initable_new_finish (
++		G_ASYNC_INITABLE (source), result, error);
++
++	g_object_unref (source);
++	return sensor ? SSC_SENSOR_HINGE (sensor) : NULL;
++}
++
++void
++ssc_sensor_hinge_new (GCancellable *cancellable, GAsyncReadyCallback callback,
++		      gpointer user_data)
++{
++	g_async_initable_new_async (
++		SSC_TYPE_SENSOR_HINGE, G_PRIORITY_DEFAULT, cancellable,
++		callback, user_data, SSC_SENSOR_DATA_TYPE, "hinge_angle", NULL);
++}
++
++SSCSensorHinge *
++ssc_sensor_hinge_new_sync (GCancellable *cancellable, GError **error)
++{
++	SyncContext ctx;
++	SSCSensorHinge *self;
++
++	ssc_common_init_sync_context (&ctx);
++	ssc_sensor_hinge_new (cancellable, ssc_common_callback_sync_context, &ctx);
++	ssc_common_wait_sync_context (&ctx);
++	self = ssc_sensor_hinge_new_finish (ctx.result, error);
++	ssc_common_clear_sync_context (&ctx);
++	return self;
++}
+diff --git a/work/libssc/src/libssc-sensor-hinge.h b/src/libssc-sensor-hinge.h
+new file mode 100644
+index 0000000..dbbc66f
+--- /dev/null
++++ b/src/libssc-sensor-hinge.h
+@@ -0,0 +1,31 @@
++/*
++ * libssc hinge-angle sensor support
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#ifndef _LIBSSC_SENSOR_HINGE_H_
++#define _LIBSSC_SENSOR_HINGE_H_
++
++#include <glib.h>
++#include <gio/gio.h>
++#include "libssc-sensor.h"
++
++#define SSC_TYPE_SENSOR_HINGE (ssc_sensor_hinge_get_type())
++
++typedef struct _SSCSensorHinge {
++	SSCSensor parent;
++} SSCSensorHinge;
++
++G_DECLARE_FINAL_TYPE (SSCSensorHinge, ssc_sensor_hinge, SSC, SENSOR_HINGE, SSCSensor);
++
++void			 ssc_sensor_hinge_new (GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
++SSCSensorHinge		*ssc_sensor_hinge_new_finish (GAsyncResult *result, GError **error);
++SSCSensorHinge		*ssc_sensor_hinge_new_sync (GCancellable *cancellable, GError **error);
++void			 ssc_sensor_hinge_open (SSCSensorHinge *self, GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
++gboolean		 ssc_sensor_hinge_open_finish (SSCSensorHinge *self, GAsyncResult *result, GError **error);
++gboolean		 ssc_sensor_hinge_open_sync (SSCSensorHinge *self, GCancellable *cancellable, GError **error);
++void			 ssc_sensor_hinge_close (SSCSensorHinge *self, GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
++gboolean		 ssc_sensor_hinge_close_finish (SSCSensorHinge *self, GAsyncResult *result, GError **error);
++gboolean		 ssc_sensor_hinge_close_sync (SSCSensorHinge *self, GCancellable *cancellable, GError **error);
++
++#endif /* _LIBSSC_SENSOR_HINGE_H_ */
+diff --git a/src/libssc.h b/src/libssc.h
+index 4b42241..cb85af1 100644
+--- a/src/libssc.h
++++ b/src/libssc.h
+@@ -25,5 +25,6 @@
+ #include <libssc-sensor-light.h>
+ #include <libssc-sensor-proximity.h>
+ #include <libssc-sensor-gyroscope.h>
++#include <libssc-sensor-hinge.h>
+ 
+ #endif /* _LIBSSC_H_ */
+diff --git a/src/meson.build b/src/meson.build
+index 5ea1dff..23051c1 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -35,6 +35,7 @@ headers += files(
+   'libssc-sensor-magnetometer.h',
+   'libssc-sensor-compass.h',
+   'libssc-sensor-gyroscope.h',
++  'libssc-sensor-hinge.h',
+ )
+ 
+ install_headers(
+@@ -52,6 +53,7 @@ sources += files(
+   'libssc-sensor-magnetometer.c',
+   'libssc-sensor-compass.c',
+   'libssc-sensor-gyroscope.c',
++  'libssc-sensor-hinge.c',
+ )
+ 
+ cli_sources = files(

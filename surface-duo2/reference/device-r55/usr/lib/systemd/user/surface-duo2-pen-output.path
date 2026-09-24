@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch Surface Duo 2 display topology for pen remapping
+PartOf=graphical-session.target
+
+[Path]
+PathChanged=/run/surface-duo2-display-mode
+Unit=surface-duo2-pen-output.service
+
+[Install]
+WantedBy=graphical-session.target

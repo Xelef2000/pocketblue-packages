@@ -1,0 +1,162 @@
+{
+  "archive": "device-microsoft-surface-duo2-0.1-r55.apk",
+  "sha256": "3445d36d99e5bb0ab50c731ca043ef5e54f4cbe779d688c9a2f5729b3bda904a",
+  "files": {
+    ".PKGINFO": {
+      "sha256": "08064fad9d88dc4fcec59b4204790997b3e8059cebf3f16678054e2ff4ce3f52",
+      "mode": "0o644"
+    },
+    "etc/iptsd.d/95-surface-duo2-palm-rejection.conf": {
+      "sha256": "1e6dafcbf81431e5a3074a711953390331fcdd5a1efe410ee428f681ce6b5593",
+      "mode": "0o644"
+    },
+    "etc/machine-info": {
+      "sha256": "1362d9a80ecc539dae08d12a994c64df1b4002dd8dabe5ef11f4c2737437151a",
+      "mode": "0o644"
+    },
+    "usr/bin/surface-duo2-display-mode": {
+      "sha256": "ab035bf5d7e5118d408dd46c61595b26f0bd6456660173ce776de61a2c0c82bf",
+      "mode": "0o755"
+    },
+    "usr/bin/surface-duo2-pen-charger": {
+      "sha256": "8cfe872ae88ffe5a9faf76b2de03a4a737dd5016994c68223f839a49e752e39b",
+      "mode": "0o755"
+    },
+    "usr/lib/NetworkManager/conf.d/90-surface-duo2.conf": {
+      "sha256": "1983d38a5c6bdc08469dc7c332ca461df92c1046806867732f9744f2ea8e69b8",
+      "mode": "0o644"
+    },
+    "usr/lib/kernel-cmdline.d/50-device-microsoft-surface-duo2.conf": {
+      "sha256": "704cc745aa0fc696ba017320754619b296602d87afb95b7043143a6b083b2ea4",
+      "mode": "0o644"
+    },
+    "usr/lib/systemd/system-preset/80-surface-duo2.preset": {
+      "sha256": "850608916f67d6786575713d3cbcb211bfc0094cb3bf5de7d80698e8b8af452f",
+      "mode": "0o644"
+    },
+    "usr/lib/systemd/system-sleep/surface-duo2-adsp-sleep": {
+      "sha256": "c946d0f5f7b801c22db90237433a71e6b07a78dbf635dd9a5b48e8082f6a46b9",
+      "mode": "0o755"
+    },
+    "usr/lib/systemd/system/iio-sensor-proxy.service.d/duo2.conf": {
+      "sha256": "5183b2892ee14ce37e5120485015372b6e7a71407aeabdac71cc40b8e1d92e26",
+      "mode": "0o644"
+    },
+    "usr/lib/systemd/system/iptsd-duo2@.service": {
+      "sha256": "da073edb027892ff69dc71cbf923d63d84321c6d40ca62c79242f7fceed1716d",
+      "mode": "0o644"
+    },
+    "usr/lib/systemd/system/ssc-hinge-iio.service.d/duo2.conf": {
+      "sha256": "3365e79e412a738372b69106e99a32057213b79eeb61e19b17f23350dc48d894",
+      "mode": "0o644"
+    },
+    "usr/lib/systemd/system/surface-duo2-sensor-resume.service": {
+      "sha256": "e0bed36bb2181b27619c1f2542d26d3a929e896344a98d5f794629a80014d73b",
+      "mode": "0o644"
+    },
+    "usr/lib/systemd/system/surface-duo2-sensor-resume.timer": {
+      "sha256": "432390258a4de471d3655ed471cc64857b287c4ef474820cadb0ed9f7d76eabc",
+      "mode": "0o644"
+    },
+    "usr/lib/systemd/system/surface-duo2-slpi.service": {
+      "sha256": "68bbf26450f0f792e6f91933d64440509c8dd1cfcf72981cfee214abd8779e84",
+      "mode": "0o644"
+    },
+    "usr/lib/systemd/system/systemd-hibernate.service.d/surface-duo2-iptsd.conf": {
+      "sha256": "52b5b7fedde7f605c51db4749cc40d5eaa03a567f1f67ce63cc54d59da277759",
+      "mode": "0o644"
+    },
+    "usr/lib/systemd/system/systemd-hybrid-sleep.service.d/surface-duo2-iptsd.conf": {
+      "sha256": "52b5b7fedde7f605c51db4749cc40d5eaa03a567f1f67ce63cc54d59da277759",
+      "mode": "0o644"
+    },
+    "usr/lib/systemd/system/systemd-suspend-then-hibernate.service.d/surface-duo2-iptsd.conf": {
+      "sha256": "52b5b7fedde7f605c51db4749cc40d5eaa03a567f1f67ce63cc54d59da277759",
+      "mode": "0o644"
+    },
+    "usr/lib/systemd/system/systemd-suspend.service.d/surface-duo2-iptsd.conf": {
+      "sha256": "52b5b7fedde7f605c51db4749cc40d5eaa03a567f1f67ce63cc54d59da277759",
+      "mode": "0o644"
+    },
+    "usr/lib/systemd/user/surface-duo2-pen-output.path": {
+      "sha256": "b6060b7887cc7f7ceb8ecf007e85ebbd8e26d6e7834af823c52b66e579af8951",
+      "mode": "0o644"
+    },
+    "usr/lib/systemd/user/surface-duo2-pen-output.service": {
+      "sha256": "6409c7a1faa0a8e68cea04b6c49d8434fee22a524e2c3d023b7e465db7700df6",
+      "mode": "0o644"
+    },
+    "usr/lib/udev/rules.d/90-surface-duo2-touch-output.rules": {
+      "sha256": "36b7ee6d2c11ec0493ce849959347e77e2669fb2e66f29ff7850906f461c0d68",
+      "mode": "0o644"
+    },
+    "usr/lib/udev/rules.d/91-surface-duo2-backlight.rules": {
+      "sha256": "4e9c4a18ec2e1f90604b812f69aa392a0806ddf8d7e14d470dc6500d508f30eb",
+      "mode": "0o644"
+    },
+    "usr/lib/udev/rules.d/99-surface-duo2-sensors.rules": {
+      "sha256": "c6dfeca9e0fdd894fc37e5763ccd769e768faa5dff67662f60041be61808855c",
+      "mode": "0o644"
+    },
+    "usr/libexec/surface-duo2-input-sleep": {
+      "sha256": "e393aea397af62efa05897707d20e1a98e628ec785f5bd12bdeea8358f6970b1",
+      "mode": "0o755"
+    },
+    "usr/libexec/surface-duo2-pen-output": {
+      "sha256": "89cf95689ac516f2ae37e6c9b449fb2aae3dbce52df75ead9f240c579c945711",
+      "mode": "0o755"
+    },
+    "usr/libexec/surface-duo2-remoteproc-state": {
+      "sha256": "491507538ea3d272c0bf4d45caae12a4b76d81d5ea20e77d15febc1cc54ea7fb",
+      "mode": "0o755"
+    },
+    "usr/share/alsa/ucm2/Microsoft/SurfaceDuo2/HiFi.conf": {
+      "sha256": "114ab84bdb60ca681d0c88aae185bb62a7fde6f09b7eb693b93e5ed26950e2ed",
+      "mode": "0o644"
+    },
+    "usr/share/alsa/ucm2/Microsoft/SurfaceDuo2/SurfaceDuo2.conf": {
+      "sha256": "ff4931a3b1bb8617bfcaba504b7b46ec28c0844a54e346c6e2d0121cabdb533b",
+      "mode": "0o644"
+    },
+    "usr/share/libwacom/surface-duo2.tablet": {
+      "sha256": "86fa0870575b0184c29e118848c631bd193e4203208d18f476eb3ad3c79c60a3",
+      "mode": "0o644"
+    },
+    "usr/share/mkinitfs/files/00-device-microsoft-surface-duo2-modules.files": {
+      "sha256": "5f485f53808c0661fce0385225208b2df0d512407aaa7fd1288cb28115ab35d8",
+      "mode": "0o644"
+    },
+    "usr/share/mkinitfs/files/20-surface-duo2-gpu.files": {
+      "sha256": "e73b607b3d31e20d4ae1374705000229d77d7201199918d4be0a44bf1b9ca261",
+      "mode": "0o644"
+    },
+    "usr/share/mkinitfs/files/30-surface-duo2-bluetooth.files": {
+      "sha256": "a5247fea98b4e59fecc28de3268d4bdcfc507a86d329eb5309b812d195d293b2",
+      "mode": "0o644"
+    },
+    "usr/share/mkinitfs/files/30-surface-duo2-ipa.files": {
+      "sha256": "eb1b31e19ed11440c801b81438e7dcf0ae67d7ab64f4d16d57937ad119958dc0",
+      "mode": "0o644"
+    },
+    "usr/share/mkinitfs/files/30-surface-duo2-remoteproc.files": {
+      "sha256": "6debed3c575ea361691270aa2f3e2ae02153e024747e49f339d41794425e9479",
+      "mode": "0o644"
+    },
+    "usr/share/mkinitfs/files/30-surface-duo2-wifi.files": {
+      "sha256": "4e2bc3880afe8a46581da0df7e9018490ecbb592bccee272f638b950e7292d30",
+      "mode": "0o644"
+    },
+    "usr/share/mkinitfs/modules/00-device-microsoft-surface-duo2.modules": {
+      "sha256": "1f52700f701656a981874efaefc44e4ebfb42b7215fda07734bfd490253012a6",
+      "mode": "0o644"
+    }
+  },
+  "symlinks": {
+    "etc/systemd/system/swclock-offset-boot.service": "/dev/null",
+    "etc/systemd/system/swclock-offset-shutdown.service": "/dev/null",
+    "usr/lib/systemd/user/graphical-session.target.wants/surface-duo2-pen-output.path": "../surface-duo2-pen-output.path",
+    "usr/lib/systemd/user/graphical-session.target.wants/surface-duo2-pen-output.service": "../surface-duo2-pen-output.service",
+    "usr/libexec/surface-duo2-display-mode": "../bin/surface-duo2-display-mode",
+    "usr/share/alsa/ucm2/conf.d/sm8250/MicrosoftCorporation-SurfaceDuo2-1968.conf": "../../Microsoft/SurfaceDuo2/SurfaceDuo2.conf"
+  }
+}

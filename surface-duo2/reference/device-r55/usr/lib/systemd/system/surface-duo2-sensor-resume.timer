@@ -1,0 +1,7 @@
+[Unit]
+Description=Delay Surface Duo 2 sensor reacquisition after resume
+
+[Timer]
+OnActiveSec=10s
+AccuracySec=1s
+Unit=surface-duo2-sensor-resume.service

@@ -1,0 +1,117 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] detector: optionally use boundary centroids
+
+An unconstrained gaussian fit extrapolates the center of a contact outside a
+heatmap when its cluster is clipped by a sensor boundary.  Add an opt-in mode
+that replaces only the clipped axis with an intensity-weighted cluster
+centroid.  This preserves gaussian precision away from the edges.
+---
+ src/contacts/detection/config.hpp   |  6 ++++++
+ src/contacts/detection/detector.hpp | 33 +++++++++++++++++++++++++++++++++
+ src/core/generic/config.hpp         |  2 ++
+ src/core/linux/config-loader.hpp    |  1 +
+ 4 files changed, 42 insertions(+)
+
+diff --git a/src/contacts/detection/config.hpp b/src/contacts/detection/config.hpp
+index b307788..443ec14 100644
+--- a/src/contacts/detection/config.hpp
++++ b/src/contacts/detection/config.hpp
+@@ -21,6 +21,12 @@ public:
+ 	 */
+ 	bool normalize = false;
+ 
++	/*
++	 * Use an intensity-weighted centroid instead of the gaussian mean on axes
++	 * where a contact cluster is clipped by the heatmap boundary.
++	 */
++	bool use_boundary_centroid = false;
++
+ 	/*
+ 	 * How the neutral value of the heatmap is calculated.
+ 	 */
+diff --git a/src/contacts/detection/detector.hpp b/src/contacts/detection/detector.hpp
+index cc56b13..fefb0ac 100644
+--- a/src/contacts/detection/detector.hpp
++++ b/src/contacts/detection/detector.hpp
+@@ -20,6 +20,7 @@
+ 
+ #include <gsl/gsl>
+ 
++#include <algorithm>
+ #include <cmath>
+ #include <type_traits>
+ #include <vector>
+@@ -210,7 +211,39 @@ public:
+ 
+ 			Vector2<TFit> mean = p.mean;
+ 			Vector2<TFit> size = ellipse::size(solver.eigenvalues());
+ 			TFit orientation = ellipse::angle<TFit>(solver.eigenvectors());
++
++			if (m_config.use_boundary_centroid) {
++				const Box &cluster = p.bounds;
++				const bool edge_x = cluster.min().x() == 0 ||
++				                    cluster.max().x() == dimensions.x();
++				const bool edge_y = cluster.min().y() == 0 ||
++				                    cluster.max().y() == dimensions.y();
++
++				if (edge_x || edge_y) {
++					Vector2<TFit> weighted = Vector2<TFit>::Zero();
++					TFit total = casts::to<TFit>(0);
++
++					for (Eigen::Index y = cluster.min().y(); y <= cluster.max().y(); y++) {
++						for (Eigen::Index x = cluster.min().x(); x <= cluster.max().x(); x++) {
++							const TFit value = casts::to<TFit>(m_img_neutral(y, x) - dthresh);
++							const TFit weight = std::max(value, casts::to<TFit>(0));
++
++							weighted.x() += casts::to<TFit>(x) * weight;
++							weighted.y() += casts::to<TFit>(y) * weight;
++							total += weight;
++						}
++					}
++
++					if (total > casts::to<TFit>(0)) {
++						weighted /= total;
++						if (edge_x)
++							mean.x() = weighted.x();
++						if (edge_y)
++							mean.y() = weighted.y();
++					}
++				}
++			}
+ 
+ 			// Normalize dimensions.
+ 			if (m_config.normalize) {
+diff --git a/src/core/generic/config.hpp b/src/core/generic/config.hpp
+index 0f867e5..8637fe4 100644
+--- a/src/core/generic/config.hpp
++++ b/src/core/generic/config.hpp
+@@ -40,6 +40,7 @@ public:
+ 	f64 contacts_neutral_value = 0;
+ 	f64 contacts_activation_threshold = 40;
+ 	f64 contacts_deactivation_threshold = 36;
++	bool contacts_use_boundary_centroid = false;
+ 	f64 contacts_size_thresh_min = 0.1;
+ 	f64 contacts_size_thresh_max = 0.5;
+ 	f64 contacts_position_thresh_min = 0.04;
+@@ -85,6 +86,7 @@ public:
+ 		config.detection.normalize = true;
+ 		config.detection.activation_threshold = athresh / 255.0;
+ 		config.detection.deactivation_threshold = dthresh / 255.0;
++		config.detection.use_boundary_centroid = this->contacts_use_boundary_centroid;
+ 
+ 		using Algorithm = contacts::detection::neutral::Algorithm;
+ 
+diff --git a/src/core/linux/config-loader.hpp b/src/core/linux/config-loader.hpp
+index 491dc9b..c7d0401 100644
+--- a/src/core/linux/config-loader.hpp
++++ b/src/core/linux/config-loader.hpp
+@@ -165,6 +165,7 @@ private:
+ 		this->get(ini, "Contacts", "NeutralValue", m_config.contacts_neutral_value);
+ 		this->get(ini, "Contacts", "ActivationThreshold", m_config.contacts_activation_threshold);
+ 		this->get(ini, "Contacts", "DeactivationThreshold", m_config.contacts_deactivation_threshold);
++		this->get(ini, "Contacts", "UseBoundaryCentroid", m_config.contacts_use_boundary_centroid);
+ 		this->get(ini, "Contacts", "SizeThresholdMin", m_config.contacts_size_thresh_min);
+ 		this->get(ini, "Contacts", "SizeThresholdMax", m_config.contacts_size_thresh_max);
+ 		this->get(ini, "Contacts", "PositionThresholdMin", m_config.contacts_position_thresh_min);
+-- 
+2.51.0

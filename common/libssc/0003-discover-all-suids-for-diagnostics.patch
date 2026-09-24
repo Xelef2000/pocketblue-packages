@@ -1,0 +1,29 @@
+diff --git a/src/libssc-sensor.c b/src/libssc-sensor.c
+index 8e242b2..b9104ff 100644
+--- a/src/libssc-sensor.c
++++ b/src/libssc-sensor.c
+@@ -335,8 +335,15 @@ report_received (SSCClient *self, guint32 msg_id, guint64 uid_high,
+ 		}
+ 
+ 		/* Only default sensor for data type is reported */
+ 		if (suid_msg != NULL && suid_msg->n_uid > 0) {
++			for (gsize i = 0; i < suid_msg->n_uid; i++)
++				g_debug ("Candidate '%s' sensor %" G_GSIZE_FORMAT
++					 " (%" G_GUINT64_FORMAT " %" G_GUINT64_FORMAT ")",
++					 priv->data_type, i,
++					 suid_msg->uid[i]->high,
++					 suid_msg->uid[i]->low);
++
+ 			priv->uid_high = suid_msg->uid[0]->high;
+ 			priv->uid_low = suid_msg->uid[0]->low;
+ 
+ 			g_debug ("Discovered '%s' sensor (%" G_GUINT64_FORMAT " %" G_GUINT64_FORMAT ")", priv->data_type, priv->uid_high, priv->uid_low);
+@@ -579,7 +586,7 @@ discover (SSCSensor *self, GTask *task)
+ 	msg.has_enable_updates = true;
+ 	msg.enable_updates = false;
+ 	msg.has_only_default_values = true;
+-	msg.only_default_values = true;
++	msg.only_default_values = g_getenv ("LIBSSC_DISCOVER_ALL") == NULL;
+ 
+ 	buf = g_array_new (FALSE, FALSE, 1);
+ 	g_array_set_size (buf, ssc_suid_request__get_packed_size (&msg));

@@ -1,0 +1,8 @@
+[Unit]
+Description=Reacquire Surface Duo 2 sensors after resume
+Requires=surface-duo2-slpi.service
+After=surface-duo2-slpi.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl kill --kill-whom=main --signal=SIGUSR1 iio-sensor-proxy.service

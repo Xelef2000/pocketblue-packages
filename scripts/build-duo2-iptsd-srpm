@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+package="$repo/surface-duo2/iptsd"
+work=$(mktemp -d "${TMPDIR:-/tmp}/duo2-iptsd-rpm.XXXXXX")
+mkdir -p "$work/SOURCES"
+cp "$package"/*.patch "$package"/*.hpp "$package"/*.conf \
+    "$package/SHA512SUMS" "$work/SOURCES/"
+curl --fail --location --retry 3 \
+    https://github.com/linux-surface/iptsd/archive/refs/tags/v3.1.0.tar.gz \
+    --output "$work/SOURCES/iptsd-3.1.0.tar.gz"
+curl --fail --location --retry 3 \
+    https://github.com/CLIUtils/CLI11/archive/refs/tags/v2.6.1.tar.gz \
+    --output "$work/SOURCES/CLI11-2.6.1.tar.gz"
+(cd "$work/SOURCES" && sha512sum -c SHA512SUMS)
+rpmbuild -bp --nodeps --target aarch64 --define "_topdir $work" \
+    "$package/iptsd-surface-duo2.spec"
+rpmbuild -bs --target aarch64 --define "_topdir $work" \
+    "$package/iptsd-surface-duo2.spec"
+printf '\nSRPM retained at: %s\n' "$work"/SRPMS/*.src.rpm

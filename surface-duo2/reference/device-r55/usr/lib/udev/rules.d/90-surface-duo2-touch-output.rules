@@ -1,0 +1,15 @@
+# In dual-panel mode both heatmap devices address the tiled monitor represented
+# by DSI-1. In single-panel mode the active source and the combined pen range
+# are expanded to the remaining connector. The display-mode helper recreates
+# the virtual devices after changing topology so libinput reads these values.
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="*Microsoft D6 left touchscreen*", PROGRAM="/usr/libexec/surface-duo2-display-mode query", RESULT=="both", ENV{WL_OUTPUT}="DSI-1", ENV{LIBINPUT_CALIBRATION_MATRIX}="0.5 0 0 0 1 0"
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="*Microsoft D6 right touchscreen*", PROGRAM="/usr/libexec/surface-duo2-display-mode query", RESULT=="both", ENV{WL_OUTPUT}="DSI-1", ENV{LIBINPUT_CALIBRATION_MATRIX}="0.5 0 0.5 0 1 0"
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="*Microsoft Surface Duo 2 Pen*", PROGRAM="/usr/libexec/surface-duo2-display-mode query", RESULT=="both", ENV{LIBINPUT_CALIBRATION_MATRIX}="1 0 0 0 1 0"
+
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="*Microsoft D6 left touchscreen*", PROGRAM="/usr/libexec/surface-duo2-display-mode query", RESULT=="left", ENV{WL_OUTPUT}="DSI-1", ENV{LIBINPUT_CALIBRATION_MATRIX}="1 0 0 0 1 0"
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="*Microsoft D6 right touchscreen*", PROGRAM="/usr/libexec/surface-duo2-display-mode query", RESULT=="left", ENV{WL_OUTPUT}="DSI-2", ENV{LIBINPUT_CALIBRATION_MATRIX}="1 0 0 0 1 0"
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="*Microsoft Surface Duo 2 Pen*", PROGRAM="/usr/libexec/surface-duo2-display-mode query", RESULT=="left", ENV{LIBINPUT_CALIBRATION_MATRIX}="2 0 0 0 1 0"
+
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="*Microsoft D6 left touchscreen*", PROGRAM="/usr/libexec/surface-duo2-display-mode query", RESULT=="right", ENV{WL_OUTPUT}="DSI-1", ENV{LIBINPUT_CALIBRATION_MATRIX}="1 0 0 0 1 0"
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="*Microsoft D6 right touchscreen*", PROGRAM="/usr/libexec/surface-duo2-display-mode query", RESULT=="right", ENV{WL_OUTPUT}="DSI-2", ENV{LIBINPUT_CALIBRATION_MATRIX}="1 0 0 0 1 0"
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="*Microsoft Surface Duo 2 Pen*", PROGRAM="/usr/libexec/surface-duo2-display-mode query", RESULT=="right", ENV{LIBINPUT_CALIBRATION_MATRIX}="2 0 -1 0 1 0"

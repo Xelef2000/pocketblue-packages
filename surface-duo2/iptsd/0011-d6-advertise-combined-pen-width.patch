@@ -1,0 +1,31 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] d6: advertise combined pen digitizer width
+
+The Surface Duo 2 pen worker consumes one coordinate space spanning both
+84-mm-wide display digitizers, but the generic device metadata describes only
+one panel.  Using that width gives the uinput X axis twice the correct
+resolution and advertises an 85x120-mm tablet to compositors.
+
+Double the physical width for the dedicated D6 pen worker.  Its 9600x7200
+coordinate range then describes the complete approximately 170x120-mm tiled
+display and compositors do not apply a single-panel aspect correction.
+---
+ src/apps/daemon/stylus.hpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/apps/daemon/stylus.hpp b/src/apps/daemon/stylus.hpp
+--- a/src/apps/daemon/stylus.hpp
++++ b/src/apps/daemon/stylus.hpp
+@@ -67,7 +67,9 @@ public:
+ 		m_uinput->set_keybit(BTN_TOOL_RUBBER);
+ 
+ 		// Resolution for X / Y is expected to be units/mm.
+-		const i32 res_x = casts::to<i32>(std::round(MAX_X / (config.width * 10)));
++		const f64 physical_width = d6_pen ? config.width * 2 : config.width;
++		const i32 res_x =
++			casts::to<i32>(std::round(MAX_X / (physical_width * 10)));
+ 		const i32 res_y = casts::to<i32>(std::round(MAX_Y / (config.height * 10)));
+ 
+ 		// Resolution for tilt is expected to be units/radian.
+-- 
+2.51.0

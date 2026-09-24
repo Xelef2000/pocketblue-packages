@@ -1,0 +1,20 @@
+rpcd_builder: map sns_reg_version to SNS_REG_VERSION, not SNS_REG_CONFIG
+
+Copy-paste bug on the apps_std_fwrite branch: the sns_reg_version
+dirent is built from the SNS_REG_CONFIG path, so the firmware reads
+sns_reg.conf content when it asks for its registry version. On
+xiaomi-pipa (SLPI/sdsp) sns_reg.conf exists while sns_reg_version does
+not, so the firmware sees a garbage version, declares the registry
+invalid and loops rewriting it - sensors never come up.
+
+--- a/hexagonrpcd/rpcd_builder.c	2026-03-20 17:11:48.000000000 +0100
++++ b/hexagonrpcd/rpcd_builder.c	2026-07-19 18:17:51.593452103 +0200
+@@ -144,7 +144,7 @@
+ 
+ 	if (sns_reg_version != NULL) {
+ 		strcpy(sns_reg_version, prefix);
+-		strcat(sns_reg_version, SNS_REG_CONFIG);
++		strcat(sns_reg_version, SNS_REG_VERSION);
+ 	}
+ 
+ 	if (sns_reg_config != NULL) {

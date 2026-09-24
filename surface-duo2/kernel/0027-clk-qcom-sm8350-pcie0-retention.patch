@@ -1,0 +1,22 @@
+Subject: [PATCH] clk: qcom: sm8350: retain PCIe0 across system suspend
+
+The Duo 2 PCIe link can remain active during system suspend. Explicitly
+collapsing its GDSC breaks resume, while ALWAYS_ON pins its parent domain.
+Use hardware retention, following the SM8550/SM8650 PCIe GDSC model.
+This candidate changes only PCIe0; validate link recovery and parent votes
+before treating it as a replacement for the bring-up workaround.
+
+Reference: https://lists.openwall.net/linux-kernel/2024/12/19/1122
+
+--- a/drivers/clk/qcom/gcc-sm8350.c
++++ b/drivers/clk/qcom/gcc-sm8350.c
+@@ -3424,7 +3424,7 @@
+ 		.name = "pcie_0_gdsc",
+ 	},
+-	.pwrsts = PWRSTS_OFF_ON,
+-	.flags = VOTABLE | RETAIN_FF_ENABLE | ALWAYS_ON,
++	.pwrsts = PWRSTS_RET_ON,
++	.flags = VOTABLE | RETAIN_FF_ENABLE,
+ };
+ 
+ static struct gdsc pcie_1_gdsc = {

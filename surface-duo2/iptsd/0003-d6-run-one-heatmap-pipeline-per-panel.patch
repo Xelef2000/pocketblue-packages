@@ -1,0 +1,148 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] d6: run one heatmap pipeline per panel
+
+Surface Duo 2 exposes each panel as a separate standard IPTS heatmap report
+on the same hidraw device. Allow two iptsd processes to select one report
+stream each with IPTSD_D6_PANEL=left/right. Give their uinput devices unique
+names and product IDs so compositors can map them independently.
+---
+ src/apps/daemon/touch.hpp | 20 ++++++++++++++++--
+ src/ipts/device.hpp       | 49 +++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 67 insertions(+), 2 deletions(-)
+
+diff --git a/src/apps/daemon/touch.hpp b/src/apps/daemon/touch.hpp
+index f353538..5f74cfb 100644
+--- a/src/apps/daemon/touch.hpp
++++ b/src/apps/daemon/touch.hpp
+@@ -18,10 +18,13 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
+ #include <iterator>
+ #include <memory>
+ #include <optional>
+ #include <set>
++#include <string>
++#include <string_view>
+ #include <vector>
+ 
+ namespace iptsd::apps::daemon {
+@@ -73,13 +76,22 @@ public:
+ 		: m_config {config},
+ 		  m_info {info}
+ 	{
+-		if (info.is_touchscreen())
++		const char *d6_panel = std::getenv("IPTSD_D6_PANEL");
++
++		if (info.is_touchscreen() && d6_panel != nullptr)
++			m_uinput->set_name(std::string {"Microsoft D6 "} + d6_panel + " touchscreen");
++		else if (info.is_touchscreen())
+ 			m_uinput->set_name("Touchscreen");
+ 		else
+ 			m_uinput->set_name("Touchpad");
+ 
+ 		m_uinput->set_vendor(info.vendor);
+-		m_uinput->set_product(info.product);
++		if (d6_panel != nullptr && std::string_view {d6_panel} == "left")
++			m_uinput->set_product(0x0c1e);
++		else if (d6_panel != nullptr && std::string_view {d6_panel} == "right")
++			m_uinput->set_product(0x0c1f);
++		else
++			m_uinput->set_product(info.product);
+ 
+ 		m_uinput->set_evbit(EV_ABS);
+ 		m_uinput->set_evbit(EV_KEY);
+diff --git a/src/ipts/device.hpp b/src/ipts/device.hpp
+index 27df9af..940cc4d 100644
+--- a/src/ipts/device.hpp
++++ b/src/ipts/device.hpp
+@@ -15,9 +15,13 @@
+ #include <gsl/gsl>
+ 
+ #include <algorithm>
++#include <chrono>
++#include <cstdlib>
+ #include <functional>
+ #include <memory>
+ #include <optional>
++#include <string_view>
++#include <thread>
+ #include <vector>
+ 
+ namespace iptsd::ipts {
+@@ -58,6 +62,23 @@ public:
+ 	};
+ 
+ private:
++	[[nodiscard]] std::optional<u8> d6_panel() const
++	{
++		if (m_hid->vendor() != 0x045e || m_hid->product() != 0x0c1d)
++			return std::nullopt;
++
++		const char *value = std::getenv("IPTSD_D6_PANEL");
++		if (value == nullptr)
++			return std::nullopt;
++
++		if (std::string_view {value} == "left")
++			return 0x3c;
++		if (std::string_view {value} == "right")
++			return 0x0a;
++
++		return std::nullopt;
++	}
++
+ 	// The (platform specific) HID device interface
+ 	std::shared_ptr<hid::Device> m_hid;
+ 
+@@ -128,6 +149,9 @@ public:
+ 		for (const hid::Report &report : m_touch_data_reports)
+ 			size = std::max(size, report.bytes());
+ 
++		if (this->d6_panel().has_value())
++			size = std::max<usize>(size, 1000);
++
+ 		return size;
+ 	}
+ 
+@@ -169,6 +193,27 @@ public:
+ 	 */
+ 	void set_mode(const Mode mode) const
+ 	{
++		const std::optional<u8> panel = this->d6_panel();
++		if (panel.has_value()) {
++			const u8 id = panel.value() == 0x3c ? 0x41 : 0x05;
++
++			if (mode == Mode::Multitouch) {
++				std::vector<u8> arm {id, 2};
++				m_hid->set_feature(arm);
++				std::this_thread::sleep_for(std::chrono::seconds {2});
++
++				std::vector<u8> active(186);
++				active[0] = id;
++				active[1] = 1;
++				m_hid->set_feature(active);
++			} else {
++				std::vector<u8> single {id, 0};
++				m_hid->set_feature(single);
++			}
++
++			return;
++		}
++
+ 		const std::optional<hid::Report> report = m_descriptor.find_modesetting_report();
+ 		if (!report.has_value())
+ 			throw common::Error<Error::InvalidDevice> {m_hid->name()};
+@@ -192,6 +237,10 @@ public:
+ 		if (buffer.empty())
+ 			return false;
+ 
++		const std::optional<u8> panel = this->d6_panel();
++		if (panel.has_value())
++			return buffer[0] == panel.value();
++
+ 		/*
+ 		 * Surface Duo 2's Microsoft D6 controller wraps standard IPTS report
+ 		 * frames in six vendor-defined HID reports that its descriptor does not
+-- 
+2.51.0

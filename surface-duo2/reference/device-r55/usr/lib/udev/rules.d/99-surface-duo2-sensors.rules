@@ -1,0 +1,12 @@
+# The stock Duo 2 SLPI image publishes its on-change TXC light sensor as
+# ambient_light_oc rather than ambient_light.  The device systemd drop-in
+# selects that data type for libssc, so advertise the normal ssc-light backend.
+# Both FastRPC nodes advertise the SSC backend, and iio-sensor-proxy may use
+# either one as its GUdev discovery device. Apply the Duo matrix to both so
+# enumeration order cannot change orientation between boots or resumes.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp*", \
+	ENV{IIO_SENSOR_PROXY_TYPE}="ssc-light ssc-compass ssc-accel ssc-proximity", \
+	ENV{ACCEL_MOUNT_MATRIX}="-1,0,0;0,-1,0;0,0,1"
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp*", \
+	ENV{IIO_SENSOR_PROXY_TYPE}="ssc-light ssc-compass ssc-accel ssc-proximity", \
+	ENV{ACCEL_MOUNT_MATRIX}="-1,0,0;0,-1,0;0,0,1"

@@ -1,0 +1,257 @@
+From: Felix <felix@niederer.dev>
+Subject: [PATCH] soc: qcom: add system PM violators diagnostics
+
+Backport the read-only AOP system-PM violator log used by Qualcomm's
+SM8350 downstream kernel.  This is useful while determining which firmware
+client votes prevent AOSS, CX and DDR collapse on Surface Duo 2.
+---
+ arch/arm64/boot/dts/qcom/sm8350-microsoft-surface-duo2.dts |  6 +
+ drivers/soc/qcom/Kconfig                                    | 10 ++
+ drivers/soc/qcom/Makefile                                   |  1 +
+ drivers/soc/qcom/sys_pm_violators.c                         | 190 ++++++++++++++++++++
+ 4 files changed, 207 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8350-microsoft-surface-duo2.dts b/arch/arm64/boot/dts/qcom/sm8350-microsoft-surface-duo2.dts
+--- a/arch/arm64/boot/dts/qcom/sm8350-microsoft-surface-duo2.dts
++++ b/arch/arm64/boot/dts/qcom/sm8350-microsoft-surface-duo2.dts
+@@ -28,6 +28,12 @@ chosen {
+ 	chosen {
+ 	};
+ 
++	sys-pm-violators@c320000 {
++		compatible = "qcom,sys-pm-violators", "qcom,sys-pm-lahaina";
++		reg = <0 0x0c320000 0 0x400>;
++		qcom,qmp = <&aoss_qmp>;
++	};
++
+ 	gpio-keys {
+ 		compatible = "gpio-keys";
+ 		pinctrl-0 = <&volume_up_default>;
+diff --git a/drivers/soc/qcom/Kconfig b/drivers/soc/qcom/Kconfig
+--- a/drivers/soc/qcom/Kconfig
++++ b/drivers/soc/qcom/Kconfig
+@@ -803,6 +803,16 @@ config QCOM_STATS
+ 	  various SoC level low power modes statistics and export to debugfs
+ 	  interface.
+ 
++config QCOM_SYS_PM_VIOLATORS
++	tristate "Qualcomm system PM violators diagnostics"
++	depends on (ARCH_QCOM && DEBUG_FS) || COMPILE_TEST
++	help
++	  Expose the AOSS system power-management violator log through the
++	  sys_pm_violators debugfs file.  The log identifies firmware clients
++	  whose resource votes prevent AOSS, CX or DDR low-power modes.
++
++	  This is intended as a bring-up diagnostic facility.
++
+ config QCOM_WCNSS_CTRL
+ 	tristate "Qualcomm WCNSS control driver"
+ 	depends on ARCH_QCOM || COMPILE_TEST
+diff --git a/drivers/soc/qcom/Makefile b/drivers/soc/qcom/Makefile
+--- a/drivers/soc/qcom/Makefile
++++ b/drivers/soc/qcom/Makefile
+@@ -31,5 +31,6 @@ obj-$(CONFIG_QCOM_SOCINFO)	+= socinfo.o
+ obj-$(CONFIG_QCOM_SPM)		+= spm.o
+ obj-$(CONFIG_QCOM_STATS)	+= qcom_stats.o
++obj-$(CONFIG_QCOM_SYS_PM_VIOLATORS) += sys_pm_violators.o
+ obj-$(CONFIG_QCOM_WCNSS_CTRL) += wcnss_ctrl.o
+ obj-$(CONFIG_QCOM_APR) += apr.o
+ obj-$(CONFIG_QCOM_LLCC) += llcc-qcom.o
+diff --git a/drivers/soc/qcom/sys_pm_violators.c b/drivers/soc/qcom/sys_pm_violators.c
+new file mode 100644
+index 000000000000..111111111111
+--- /dev/null
++++ b/drivers/soc/qcom/sys_pm_violators.c
+@@ -0,0 +1,190 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Copyright (c) 2020-2021, The Linux Foundation. All rights reserved. */
++
++#include <linux/debugfs.h>
++#include <linux/io.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/seq_file.h>
++#include <linux/uaccess.h>
++
++#include <linux/soc/qcom/qcom_aoss.h>
++
++#define MODE_AOSS	0xaa
++#define MODE_CXPC	0xcc
++#define MODE_DDR	0xdd
++#define MAX_DRIVERS	18
++
++static const char * const lahaina_drivers[] = {
++	"TZ", "HYP", "HLOS", "L3", "SECPROC", "AUDIO", "SENSOR", "AOP",
++	"DEBUG", "GPU", "DISPLAY", "COMPUTE", "MDM_SW", "MDM_HW", "WLAN_RF",
++	"WLAN_BB", "DDR_AUX", "ARC_CPRF",
++};
++
++struct qcom_vx {
++	void __iomem *base;
++	resource_size_t size;
++	struct dentry *file;
++	struct qmp *qmp;
++};
++
++static const char *mode_name(u8 mode)
++{
++	switch (mode) {
++	case MODE_AOSS:
++		return "AOSS";
++	case MODE_CXPC:
++		return "CXPC";
++	case MODE_DDR:
++		return "DDR";
++	default:
++		return "UNKNOWN";
++	}
++}
++
++static int qcom_vx_show(struct seq_file *s, void *unused)
++{
++	struct qcom_vx *vx = s->private;
++	u32 header, flags, words[DIV_ROUND_UP(MAX_DRIVERS, 4)];
++	u32 offset = 0, timestamp, value, combined;
++	u8 mode, entries, shift, duration, threshold;
++	unsigned int i, j, k;
++
++	header = readl_relaxed(vx->base + offset);
++	offset += sizeof(u32);
++	flags = readl_relaxed(vx->base + offset);
++	offset += sizeof(u32);
++	if (!header || !flags)
++		return -ENOENT;
++
++	mode = header & 0xff;
++	entries = (header >> 8) & 0xff;
++	duration = flags & 0xffff;
++	shift = (flags >> 16) & 0xff;
++	threshold = (flags >> 24) & 0xff;
++
++	seq_printf(s, "Mode: %s (0x%02x)\nDuration (ms): %u\n"
++		   "Time shift: %u\nFlush threshold: %u\nMax entries: %u\n",
++		   mode_name(mode), mode, duration, shift, threshold, entries);
++	seq_puts(s, "Timestamp");
++	for (i = 0; i < ARRAY_SIZE(lahaina_drivers); i++)
++		seq_printf(s, " %s", lahaina_drivers[i]);
++	seq_putc(s, '\n');
++
++	entries = min_t(u8, entries,
++		(vx->size - offset) / (sizeof(u32) * (1 + ARRAY_SIZE(words))));
++	for (i = 0; i < entries; i++) {
++		timestamp = readl_relaxed(vx->base + offset);
++		offset += sizeof(u32);
++		if (!timestamp)
++			break;
++		combined = 0;
++		for (j = 0; j < ARRAY_SIZE(words); j++) {
++			words[j] = readl_relaxed(vx->base + offset);
++			offset += sizeof(u32);
++			combined |= words[j];
++		}
++		seq_printf(s, "%08x", timestamp << shift);
++		if (!combined) {
++			seq_printf(s, " %s boundary\n", mode_name(mode));
++			continue;
++		}
++		for (j = 0; j < ARRAY_SIZE(words); j++) {
++			value = words[j];
++			for (k = 0; k < 4 && j * 4 + k < MAX_DRIVERS; k++)
++				seq_printf(s, " %u", (value >> (8 * k)) & 0xff);
++		}
++		seq_putc(s, '\n');
++	}
++
++	return 0;
++}
++static int qcom_vx_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, qcom_vx_show, inode->i_private);
++}
++
++static ssize_t qcom_vx_write(struct file *file, const char __user *user_buf,
++			     size_t count, loff_t *ppos)
++{
++	struct seq_file *seq = file->private_data;
++	struct qcom_vx *vx = seq->private;
++	char mode[8];
++	int ret;
++
++	if (!count || count >= sizeof(mode))
++		return -EINVAL;
++	if (copy_from_user(mode, user_buf, count))
++		return -EFAULT;
++	mode[count] = '\0';
++	strim(mode);
++
++	if (strcmp(mode, "rbsc") && strcmp(mode, "cxpc") &&
++	    strcmp(mode, "rdsyst"))
++		return -EINVAL;
++
++	ret = qmp_send(vx->qmp, "{class: lpm_mon, type: %s}", mode);
++	return ret ? ret : count;
++}
++
++static const struct file_operations qcom_vx_fops = {
++	.owner = THIS_MODULE,
++	.open = qcom_vx_open,
++	.read = seq_read,
++	.write = qcom_vx_write,
++	.llseek = seq_lseek,
++	.release = single_release,
++};
++
++static int qcom_vx_probe(struct platform_device *pdev)
++{
++	struct qcom_vx *vx;
++	struct resource *res;
++
++	vx = devm_kzalloc(&pdev->dev, sizeof(*vx), GFP_KERNEL);
++	if (!vx)
++		return -ENOMEM;
++
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	vx->base = devm_ioremap_resource(&pdev->dev, res);
++	if (IS_ERR(vx->base))
++		return PTR_ERR(vx->base);
++	vx->size = resource_size(res);
++	vx->qmp = qmp_get(&pdev->dev);
++	if (IS_ERR(vx->qmp))
++		return dev_err_probe(&pdev->dev, PTR_ERR(vx->qmp),
++				     "failed to acquire AOSS QMP channel\n");
++
++	vx->file = debugfs_create_file("sys_pm_violators", 0600, NULL, vx,
++				       &qcom_vx_fops);
++	platform_set_drvdata(pdev, vx);
++	return 0;
++}
++
++static void qcom_vx_remove(struct platform_device *pdev)
++{
++	struct qcom_vx *vx = platform_get_drvdata(pdev);
++
++	debugfs_remove(vx->file);
++	qmp_put(vx->qmp);
++}
++
++static const struct of_device_id qcom_vx_match[] = {
++	{ .compatible = "qcom,sys-pm-violators" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, qcom_vx_match);
++
++static struct platform_driver qcom_vx_driver = {
++	.probe = qcom_vx_probe,
++	.remove = qcom_vx_remove,
++	.driver = {
++		.name = "qcom-sys-pm-violators",
++		.of_match_table = qcom_vx_match,
++	},
++};
++module_platform_driver(qcom_vx_driver);
++
++MODULE_DESCRIPTION("Qualcomm system PM violators diagnostic driver");
++MODULE_LICENSE("GPL");
+-- 
+2.51.0

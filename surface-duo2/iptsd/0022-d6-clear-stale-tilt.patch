@@ -1,0 +1,36 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] dft: clear stale D6 tilt when secondary measurements fail
+
+EV_ABS has no per-sample tilt-valid flag. Use neutral zero tilt rather than
+an arbitrarily old angle when the secondary measurement cannot be decoded.
+Do not lower thresholds or alter coordinates/pressure. Valid samples retain
+the existing calculation. This does not make missing tilt measurable and
+does not enable tip compensation.
+
+--- a/src/core/generic/dft.hpp
++++ b/src/core/generic/dft.hpp
+@@ -213,6 +213,13 @@
+ 		if (m_config.invert_y)
+ 			y = 1 - y;
+ 
++		if (is_surface_duo_2) {
++			// Secondary edge measurements may disappear; do not reuse old tilt.
++			// Neutral fallback is not a measurement of the physical pen angle.
++			m_stylus.azimuth = 0;
++			m_stylus.altitude = 0;
++		}
++
+ 		if (dft.x[1].magnitude > m_config.dft_tilt_min_mag &&
+ 		    dft.y[1].magnitude > m_config.dft_tilt_min_mag) {
+ 			// calculate tilt angle from relative position of secondary transmitter
+@@ -577,6 +584,10 @@
+ 		m_d6_mpp2_boundary.reset();
+ 		m_d6_mpp2_vertical.reset();
+ 		m_d6_corner_filter.reset();
++		if (m_info.vendor == 0x045e && m_info.product == 0x0c1d) {
++			m_stylus.azimuth = 0;
++			m_stylus.altitude = 0;
++		}
+ 		m_stylus.proximity = false;
+ 		m_stylus.contact = false;
+ 		m_stylus.button = false;

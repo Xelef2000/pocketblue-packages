@@ -1,0 +1,91 @@
+From: Felix <felix@niederer.dev>
+Subject: [PATCH] mailbox: qcom-ipcc: identify suspend wake interrupts
+
+An IPCC summary interrupt can resume the system even when its child is masked
+or has no Linux IRQ mapping. In both cases the receive status is cleared before
+normal resume diagnostics can identify the client/signal pair.
+
+Track the noirq suspend boundary and log the pending pair in whichever path
+observes it first: the parent handler or the noirq resume callback. Also retain
+a rate-limited warning for unmapped runtime pairs.
+---
+ drivers/mailbox/qcom-ipcc.c | 31 ++++++++++++++++++++++++++++---
+ 1 file changed, 28 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/mailbox/qcom-ipcc.c b/drivers/mailbox/qcom-ipcc.c
+index d2d1894..909446f 100644
+--- a/drivers/mailbox/qcom-ipcc.c
++++ b/drivers/mailbox/qcom-ipcc.c
+@@ -52,6 +52,7 @@ struct qcom_ipcc {
+ 	struct mbox_controller mbox;
+ 	int num_chans;
+ 	int irq;
++	bool suspended;
+ };
+ 
+ static inline struct qcom_ipcc *to_qcom_ipcc(struct mbox_controller *mbox)
+@@ -70,8 +71,22 @@ static irqreturn_t qcom_ipcc_irq_fn(int irq, void *data)
+ 		if (hwirq == IPCC_NO_PENDING_IRQ)
+ 			break;
+ 
++		if (READ_ONCE(ipcc->suspended))
++			dev_warn(ipcc->dev,
++				 "suspend wake client-id: %lu; signal-id: %lu (hwirq %#x)\n",
++				 FIELD_GET(IPCC_CLIENT_ID_MASK, hwirq),
++				 FIELD_GET(IPCC_SIGNAL_ID_MASK, hwirq), hwirq);
++
+ 		virq = irq_find_mapping(ipcc->irq_domain, hwirq);
+ 		writel(hwirq, ipcc->base + IPCC_REG_RECV_SIGNAL_CLEAR);
++		if (!virq) {
++			dev_warn_ratelimited(ipcc->dev,
++				"unmapped pending client-id: %lu; signal-id: %lu (hwirq %#x)\n",
++				FIELD_GET(IPCC_CLIENT_ID_MASK, hwirq),
++				FIELD_GET(IPCC_SIGNAL_ID_MASK, hwirq), hwirq);
++			continue;
++		}
++
+ 		generic_handle_irq(virq);
+ 	}
+ 
+@@ -230,19 +245,28 @@ static int qcom_ipcc_setup_mbox(struct qcom_ipcc *ipcc,
+ 	return devm_mbox_controller_register(dev, mbox);
+ }
+ 
++static int qcom_ipcc_pm_suspend(struct device *dev)
++{
++	struct qcom_ipcc *ipcc = dev_get_drvdata(dev);
++
++	WRITE_ONCE(ipcc->suspended, true);
++	return 0;
++}
++
+ static int qcom_ipcc_pm_resume(struct device *dev)
+ {
+ 	struct qcom_ipcc *ipcc = dev_get_drvdata(dev);
+ 	u32 hwirq;
+ 	int virq;
+ 
+ 	hwirq = readl(ipcc->base + IPCC_REG_RECV_ID);
+-	if (hwirq == IPCC_NO_PENDING_IRQ)
++	WRITE_ONCE(ipcc->suspended, false);
++	if (hwirq == IPCC_NO_PENDING_IRQ)
+ 		return 0;
+ 
+ 	virq = irq_find_mapping(ipcc->irq_domain, hwirq);
+ 
+-	dev_dbg(dev, "virq: %d triggered client-id: %ld; signal-id: %ld\n", virq,
++	dev_warn(dev, "suspend resume virq: %d client-id: %ld; signal-id: %ld\n", virq,
+ 		FIELD_GET(IPCC_CLIENT_ID_MASK, hwirq), FIELD_GET(IPCC_SIGNAL_ID_MASK, hwirq));
+ 
+ 	return 0;
+@@ -333,7 +358,7 @@ static const struct of_device_id qcom_ipcc_of_match[] = {
+ MODULE_DEVICE_TABLE(of, qcom_ipcc_of_match);
+ 
+ static const struct dev_pm_ops qcom_ipcc_dev_pm_ops = {
+-	NOIRQ_SYSTEM_SLEEP_PM_OPS(NULL, qcom_ipcc_pm_resume)
++	NOIRQ_SYSTEM_SLEEP_PM_OPS(qcom_ipcc_pm_suspend, qcom_ipcc_pm_resume)
+ };
+ 
+ static struct platform_driver qcom_ipcc_driver = {
+-- 
+2.51.0

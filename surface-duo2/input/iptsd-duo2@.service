@@ -1,0 +1,11 @@
+[Unit]
+Description=Surface Duo 2 IPTSD %i worker (experimental)
+AssertPathExists=/etc/surface-duo2/enable-experimental-input
+After=systemd-udevd.service
+PartOf=surface-duo2-input.target
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/surface-duo2-input --panel %i
+Restart=on-failure
+RestartSec=3

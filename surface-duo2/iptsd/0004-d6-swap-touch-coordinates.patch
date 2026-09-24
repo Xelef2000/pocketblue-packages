@@ -1,0 +1,40 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] d6: swap detected touch coordinates
+
+The Surface Duo 2 D6 heatmap axes are exposed in the opposite order from
+the physical portrait panel axes. Keep the heatmap layout used by IPTSD's
+detector and exchange the normalized contact coordinates afterwards.
+---
+ src/core/generic/application.hpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/src/core/generic/application.hpp b/src/core/generic/application.hpp
+index 253ed42..b6b0338 100644
+--- a/src/core/generic/application.hpp
++++ b/src/core/generic/application.hpp
+@@ -20,6 +20,8 @@
+ 
+ #include <spdlog/spdlog.h>
+ 
++#include <cstdlib>
+ #include <functional>
++#include <utility>
+ #include <vector>
+ 
+@@ -161,6 +163,14 @@ private:
+ 		// Search for contacts
+ 		m_finder.find(m_heatmap, m_contacts);
+ 
++		/* D6 reports the two panel axes in heatmap order instead of physical
++		 * portrait-panel order. Swap positions after contact detection; changing
++		 * the heatmap dimensions also changes the detector geometry. */
++		if (std::getenv("IPTSD_D6_PANEL") != nullptr) {
++			for (contacts::Contact<f64> &contact : m_contacts)
++				std::swap(contact.mean.x(), contact.mean.y());
++		}
++
+ 		// Invert contact coordinates if neccessary
+ 		for (contacts::Contact<f64> &contact : m_contacts) {
+ 			if (m_config.invert_x)
+-- 
+2.51.0

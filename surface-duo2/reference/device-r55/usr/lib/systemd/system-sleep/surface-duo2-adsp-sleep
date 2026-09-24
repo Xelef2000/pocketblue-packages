@@ -1,0 +1,77 @@
+#!/bin/sh
+
+set -eu
+
+adsp_wakeup_state_file=/run/surface-duo2-adsp-wakeup-state
+slpi_state_file=/run/surface-duo2-slpi-sleep-state
+
+set_battmgr_wakeup() {
+	value=$1
+	for supply in bat usb wls; do
+		path=/sys/class/power_supply/qcom-battmgr-$supply/power/wakeup
+		[ ! -w "$path" ] || printf '%s' "$value" > "$path"
+	done
+}
+
+remoteproc_state() {
+	target=$1
+	for name_file in /sys/class/remoteproc/remoteproc*/name; do
+		[ -r "$name_file" ] || continue
+		[ "$(cat "$name_file")" = "$target" ] || continue
+		cat "${name_file%/name}/state"
+		return 0
+	done
+	return 1
+}
+
+remoteproc_path() {
+	target=$1
+	for name_file in /sys/class/remoteproc/remoteproc*/name; do
+		[ -r "$name_file" ] || continue
+		[ "$(cat "$name_file")" = "$target" ] || continue
+		readlink -f "${name_file%/name}/device"
+		return 0
+	done
+	return 1
+}
+
+case "${1:-}" in
+	pre)
+		# Microsoft's ADSP firmware sends LPASS GLINK messages as APSS enters
+		# SYSTEM_SUSPEND. IRQ 184 then wakes the CPUs immediately, producing a
+		# high-drain suspend/idle loop. Keep ADSP running so QDSP6 audio state
+		# survives, but temporarily remove the remote processor as a wake source.
+		adsp_path=$(remoteproc_path adsp || true)
+		adsp_wakeup=missing
+		if [ -n "$adsp_path" ] && [ -r "$adsp_path/power/wakeup" ]; then
+			adsp_wakeup=$(cat "$adsp_path/power/wakeup")
+			printf disabled > "$adsp_path/power/wakeup"
+		fi
+		printf '%s\n' "$adsp_wakeup" > "$adsp_wakeup_state_file"
+		slpi_state=$(remoteproc_state slpi || echo missing)
+		printf '%s\n' "$slpi_state" > "$slpi_state_file"
+		# The firmware emits periodic battery, USB and wireless-property
+		# notifications over PMIC GLINK. They cannot currently be distinguished
+		# from physical source changes by the generic power-supply wake layer.
+		set_battmgr_wakeup disabled
+		/usr/libexec/surface-duo2-remoteproc-state slpi stop
+		;;
+	post)
+		adsp_wakeup=enabled
+		[ ! -r "$adsp_wakeup_state_file" ] ||
+			read -r adsp_wakeup < "$adsp_wakeup_state_file"
+		adsp_path=$(remoteproc_path adsp || true)
+		if [ -n "$adsp_path" ] && [ -w "$adsp_path/power/wakeup" ] &&
+		   [ "$adsp_wakeup" != missing ]; then
+			printf '%s' "$adsp_wakeup" > "$adsp_path/power/wakeup"
+		fi
+		slpi_state=running
+		[ ! -r "$slpi_state_file" ] || read -r slpi_state < "$slpi_state_file"
+		if [ "$slpi_state" = running ]; then
+			/usr/libexec/surface-duo2-remoteproc-state slpi start
+		fi
+		set_battmgr_wakeup enabled
+		rm -f "$adsp_wakeup_state_file"
+		rm -f "$slpi_state_file"
+		;;
+esac

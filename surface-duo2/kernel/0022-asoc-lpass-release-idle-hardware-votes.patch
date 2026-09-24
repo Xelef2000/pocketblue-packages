@@ -1,0 +1,143 @@
+From: Felix <felix@niederer.dev>
+Subject: [PATCH] ASoC: codecs: release LPASS hardware votes during runtime suspend
+
+Release MACRO/DCODEC clock votes after quiescing register access and restore
+these votes before clocks/registers on resume. Balance partial resume failures
+and avoid disabling already suspended clocks again on removal.
+
+diff --git a/sound/soc/codecs/lpass-wsa-macro.c b/sound/soc/codecs/lpass-wsa-macro.c
+--- a/sound/soc/codecs/lpass-wsa-macro.c
++++ b/sound/soc/codecs/lpass-wsa-macro.c
+@@ -2842,11 +2842,14 @@
+ {
+ 	struct wsa_macro *wsa = dev_get_drvdata(&pdev->dev);
+ 
+-	clk_disable_unprepare(wsa->macro);
+-	clk_disable_unprepare(wsa->dcodec);
+-	clk_disable_unprepare(wsa->mclk);
+-	clk_disable_unprepare(wsa->npl);
+-	clk_disable_unprepare(wsa->fsgen);
++	pm_runtime_disable(&pdev->dev);
++	if (!pm_runtime_status_suspended(&pdev->dev)) {
++		clk_disable_unprepare(wsa->fsgen);
++		clk_disable_unprepare(wsa->npl);
++		clk_disable_unprepare(wsa->mclk);
++		clk_disable_unprepare(wsa->dcodec);
++		clk_disable_unprepare(wsa->macro);
++	}
+ }
+ 
+ static int wsa_macro_runtime_suspend(struct device *dev)
+@@ -2859,6 +2862,8 @@
+ 	clk_disable_unprepare(wsa->fsgen);
+ 	clk_disable_unprepare(wsa->npl);
+ 	clk_disable_unprepare(wsa->mclk);
++	clk_disable_unprepare(wsa->dcodec);
++	clk_disable_unprepare(wsa->macro);
+ 
+ 	return 0;
+ }
+@@ -2868,10 +2873,18 @@
+ 	struct wsa_macro *wsa = dev_get_drvdata(dev);
+ 	int ret;
+ 
++	ret = clk_prepare_enable(wsa->macro);
++	if (ret)
++		return ret;
++
++	ret = clk_prepare_enable(wsa->dcodec);
++	if (ret)
++		goto err_dcodec;
++
+ 	ret = clk_prepare_enable(wsa->mclk);
+ 	if (ret) {
+ 		dev_err(dev, "unable to prepare mclk\n");
+-		return ret;
++		goto err_mclk;
+ 	}
+ 
+ 	ret = clk_prepare_enable(wsa->npl);
+@@ -2894,7 +2907,10 @@
+ 	clk_disable_unprepare(wsa->npl);
+ err_npl:
+ 	clk_disable_unprepare(wsa->mclk);
+-
++err_mclk:
++	clk_disable_unprepare(wsa->dcodec);
++err_dcodec:
++	clk_disable_unprepare(wsa->macro);
+ 	return ret;
+ }
+ 
+diff --git a/sound/soc/codecs/lpass-va-macro.c b/sound/soc/codecs/lpass-va-macro.c
+--- a/sound/soc/codecs/lpass-va-macro.c
++++ b/sound/soc/codecs/lpass-va-macro.c
+@@ -1703,12 +1703,14 @@
+ {
+ 	struct va_macro *va = dev_get_drvdata(&pdev->dev);
+ 
+-	if (va->has_npl_clk)
+-		clk_disable_unprepare(va->npl);
+-
+-	clk_disable_unprepare(va->mclk);
+-	clk_disable_unprepare(va->dcodec);
+-	clk_disable_unprepare(va->macro);
++	pm_runtime_disable(&pdev->dev);
++	if (!pm_runtime_status_suspended(&pdev->dev)) {
++		if (va->has_npl_clk)
++			clk_disable_unprepare(va->npl);
++		clk_disable_unprepare(va->mclk);
++		clk_disable_unprepare(va->dcodec);
++		clk_disable_unprepare(va->macro);
++	}
+ 
+ 	lpass_macro_pds_exit(va->pds);
+ }
+@@ -1724,6 +1726,8 @@
+ 		clk_disable_unprepare(va->npl);
+ 
+ 	clk_disable_unprepare(va->mclk);
++	clk_disable_unprepare(va->dcodec);
++	clk_disable_unprepare(va->macro);
+ 
+ 	return 0;
+ }
+@@ -1733,10 +1737,18 @@
+ 	struct va_macro *va = dev_get_drvdata(dev);
+ 	int ret;
+ 
++	ret = clk_prepare_enable(va->macro);
++	if (ret)
++		return ret;
++
++	ret = clk_prepare_enable(va->dcodec);
++	if (ret)
++		goto err_dcodec;
++
+ 	ret = clk_prepare_enable(va->mclk);
+ 	if (ret) {
+ 		dev_err(va->dev, "unable to prepare mclk\n");
+-		return ret;
++		goto err_mclk;
+ 	}
+ 
+ 	if (va->has_npl_clk) {
+@@ -1744,7 +1756,7 @@
+ 		if (ret) {
+ 			clk_disable_unprepare(va->mclk);
+ 			dev_err(va->dev, "unable to prepare npl\n");
+-			return ret;
++			goto err_mclk;
+ 		}
+ 	}
+ 
+@@ -1752,4 +1764,9 @@
+ 	regcache_sync(va->regmap);
+ 
+ 	return 0;
++err_mclk:
++	clk_disable_unprepare(va->dcodec);
++err_dcodec:
++	clk_disable_unprepare(va->macro);
++	return ret;
+ }

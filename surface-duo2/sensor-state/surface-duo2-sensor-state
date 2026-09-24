@@ -1,0 +1,66 @@
+#!/usr/bin/python3
+"""Initialize writable sensor state once, without replacing calibration data."""
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import shutil
+import stat
+import tempfile
+
+
+def validate_tree(root):
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError(f"Not a real sensor directory: {root}")
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        for name in dirs + files:
+            entry = Path(directory) / name
+            mode = entry.lstat().st_mode
+            if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+                raise ValueError(f"Symlink or special file in sensor state: {entry}")
+    if not (root / "registry").is_dir():
+        raise ValueError(f"Missing registry directory in {root}")
+
+
+def initialize(seed, state):
+    if state.is_symlink():
+        raise ValueError(f"State directory must not be a symlink: {state}")
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(state / ".seed.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        destination = state / "sensors"
+        if destination.exists() or destination.is_symlink():
+            validate_tree(destination)
+            print("Existing sensor state preserved")
+            return
+        validate_tree(seed)
+        # Stage on the same filesystem so a failed/interrupted copy never
+        # presents a partially initialized registry to the daemon.
+        with tempfile.TemporaryDirectory(prefix=".seed-", dir=state) as temporary:
+            staged = Path(temporary) / "sensors"
+            shutil.copytree(seed, staged)
+            validate_tree(staged)
+            for directory, dirs, files in os.walk(staged):
+                Path(directory).chmod(Path(directory).stat().st_mode | stat.S_IWUSR | stat.S_IXUSR)
+                for name in files:
+                    entry = Path(directory) / name
+                    entry.chmod(entry.stat().st_mode | stat.S_IWUSR)
+            os.rename(staged, destination)
+        print("Sensor state initialized")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seed", type=Path,
+                        default=Path("/usr/share/qcom/sm8350/Microsoft/surface-duo2/sensors"))
+    parser.add_argument("--state", type=Path, default=Path("/var/lib/surface-duo2"))
+    args = parser.parse_args()
+    try:
+        initialize(args.seed, args.state)
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"sensor state initialization failed: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,44 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] d6: apply light contact-only pen smoothing after ownership
+
+Preserve hover, first-contact position, pressure and release timing. Reset
+on handoff, lift, tool change or gap; no calibration or touch changes.
+
+--- a/src/core/generic/application.hpp
++++ b/src/core/generic/application.hpp
+@@ -7,6 +7,7 @@
+ #include "device.hpp"
+ #include "dft.hpp"
+ #include "d6-pen-owner.hpp"
++#include "d6-writing-filter.hpp"
+ #include "errors.hpp"
+ 
+ #include <common/casts.hpp>
+@@ -96,6 +97,7 @@
+ 	std::array<std::unique_ptr<DftStylus>, 2> m_d6_decoders;
+ 	std::array<std::int64_t, 2> m_d6_primary_ms {};
+ 	D6PenOwner m_d6_owner;
++	D6WritingFilter m_d6_writing_filter;
+ 
+ public:
+ 	Application(const Config &config, const DeviceInfo &info)
+@@ -333,10 +335,16 @@
+ 			static_cast<double>(std::min(data.x[0].magnitude, data.y[0].magnitude));
+ 		const auto decision = m_d6_owner.update(static_cast<int>(panel), stylus.proximity,
+ 		                                       strength, now);
+-		if (decision.release)
++		if (decision.release) {
++			m_d6_writing_filter.reset();
+ 			this->process_stylus(ipts::samples::Stylus {});
+-		if (decision.emit)
+-			this->process_stylus(stylus);
++		}
++		if (decision.emit) {
++			auto writing = stylus;
++			m_d6_writing_filter.update(writing.x, writing.y, writing.contact,
++			                           writing.rubber, static_cast<int>(panel), now);
++			this->process_stylus(writing);
++		}
+ 	}
+ 
+ 	void process_dft(const ipts::samples::DftWindow &data)

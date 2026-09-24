@@ -1,0 +1,17 @@
+# Microsoft Surface Duo 2 integrated pen digitizer
+
+[Device]
+Name=Microsoft Surface Duo 2 Pen
+Class=ISDV4
+DeviceMatch=usb|045e|0c20
+Width=7
+Height=5
+# The Duo 2 exposes one combined pen digitizer spanning both DRM panels.
+# The two connectors form one DRM tiled monitor, so standard integrated-display
+# association maps the pen across the complete logical surface and enables the
+# calibration UI.
+IntegratedIn=Display
+
+[Features]
+Stylus=true
+Touch=false

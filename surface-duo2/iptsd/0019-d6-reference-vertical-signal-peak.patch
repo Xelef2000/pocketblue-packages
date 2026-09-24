@@ -1,0 +1,30 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] dft: reference the primary D6 vertical peak without expanding bounds
+
+Keep geometry, tilt interpolation and non-D6 callers unchanged. Use the
+signal peak rather than the weak inner neighbour for primary vertical phase
+and eligibility, as already done horizontally. No temporal smoothing.
+
+--- a/src/core/generic/dft.hpp
++++ b/src/core/generic/dft.hpp
+@@ -179,1 +179,1 @@
+-		f64 x = this->interpolate_position(dft.x[0]);
++		f64 x = this->interpolate_position(dft.x[0], false, is_surface_duo_2);
+@@ -400,3 +400,4 @@
+ 	[[nodiscard]] f64 interpolate_position(const ipts::protocol::dft::Row &row,
+-	                                       const bool horizontal_cell = false) const
++	                                       const bool horizontal_cell = false,
++	                                       const bool peak_reference = false) const
+ 	{
+@@ -422,2 +423,3 @@
+-		const u8 phasei = horizontal_cell ? ipts::protocol::dft::NUM_COMPONENTS / 2
++		const bool use_peak = horizontal_cell || peak_reference;
++		const u8 phasei = use_peak ? ipts::protocol::dft::NUM_COMPONENTS / 2
+ 		                                 : maxi;
+@@ -435,2 +437,2 @@
+-			horizontal_cell ? (sin * row.real.at(maxi)) + (cos * row.imag.at(maxi))
++			use_peak ? (sin * row.real.at(maxi)) + (cos * row.imag.at(maxi))
+ 			                : amp,
+@@ -442,1 +444,1 @@
+-			if (horizontal_cell && x.at(i) <= 0)
++			if (use_peak && x.at(i) <= 0)

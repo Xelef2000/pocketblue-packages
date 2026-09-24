@@ -1,0 +1,35 @@
+#!/bin/sh
+
+set -eu
+
+settings=org.gnome.desktop.peripherals.tablet
+path=/org/gnome/desktop/peripherals/tablets/045e:0c20/
+
+mode=${1:-$(surface-duo2-display-mode status)}
+
+case "$mode" in
+	both)
+		serial=DUO2-TILED
+		;;
+	left)
+		serial=DUO2-LEFT
+		;;
+	right)
+		serial=DUO2-RIGHT
+		;;
+	off)
+		# Retain the last association while no monitor is present.
+		exit 0
+		;;
+	*)
+		echo "surface-duo2-pen-output: invalid display mode: $mode" >&2
+		exit 2
+		;;
+esac
+
+target="['MSH', 'Surface Duo 2', '$serial']"
+current=$(gsettings get "$settings:$path" output)
+
+if [ "$current" != "$target" ]; then
+	gsettings set "$settings:$path" output "$target"
+fi

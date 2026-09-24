@@ -1,0 +1,177 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] d6: split stylus into a dedicated worker
+
+Surface Duo 2 carries both panel heat maps and the raw DFT stylus streams on
+one hidraw node. The two panel workers must not each publish a duplicate pen,
+while the pen worker must not publish a third touchscreen or change either
+panel's reporting mode.
+
+Use IPTSD_D6_PANEL=pen for a stylus-only worker. It consumes only the six
+complete DFT report families, leaves controller mode programming to the two
+panel workers, and exposes a stable, distinct virtual pen identity.
+---
+ src/apps/daemon/daemon.hpp        | 13 ++++++++++---
+ src/apps/daemon/stylus.hpp        | 11 +++++++++--
+ src/apps/daemon/uinput-device.hpp | 15 ++++++++++++++-
+ src/ipts/device.hpp               | 29 +++++++++++++++++++++++++++++
+ 4 files changed, 62 insertions(+), 6 deletions(-)
+
+--- a/src/apps/daemon/daemon.hpp
++++ b/src/apps/daemon/daemon.hpp
+@@ -15,6 +15,8 @@
+ 
+ #include <spdlog/spdlog.h>
+ 
++#include <cstdlib>
++#include <string_view>
+ #include <vector>
+ 
+ namespace iptsd::apps::daemon {
+@@ -31,14 +33,19 @@
+ 	Daemon(const core::Config &config, const core::DeviceInfo &info)
+ 		: core::Application(config, info)
+ 	{
+-		const bool create_touch =
+-			(m_info.is_touchscreen() && !m_config.touchscreen_disable) ||
+-			(m_info.is_touchpad() && !m_config.touchpad_disable);
++		const char *role = std::getenv("IPTSD_D6_PANEL");
++		const std::string_view d6_role = role == nullptr ? "" : role;
++		const bool d6_touch_worker = d6_role == "left" || d6_role == "right";
++		const bool d6_pen_worker = d6_role == "pen";
++
++		const bool create_touch = !d6_pen_worker &&
++			((m_info.is_touchscreen() && !m_config.touchscreen_disable) ||
++			 (m_info.is_touchpad() && !m_config.touchpad_disable));
+ 
+ 		if (create_touch)
+ 			m_touch.emplace(config, info);
+ 
+-		if (m_info.is_touchscreen() && !m_config.stylus_disable)
++		if (m_info.is_touchscreen() && !m_config.stylus_disable && !d6_touch_worker)
+ 			m_stylus.emplace(config, info);
+ 	}
+ 
+--- a/src/apps/daemon/stylus.hpp
++++ b/src/apps/daemon/stylus.hpp
+@@ -17,7 +17,9 @@
+ 
+ #include <climits>
+ #include <cmath>
++#include <cstdlib>
+ #include <memory>
++#include <string_view>
+ 
+ namespace iptsd::apps::daemon {
+ 
+@@ -42,9 +44,17 @@
+ public:
+ 	StylusDevice(const core::Config &config, const core::DeviceInfo &info)
+ 	{
+-		m_uinput->set_name("Stylus");
++		const char *role = std::getenv("IPTSD_D6_PANEL");
++		const bool d6_pen = role != nullptr && std::string_view {role} == "pen";
++
++		if (d6_pen)
++			m_uinput->set_name("Microsoft Surface Duo 2 Pen");
++		else
++			m_uinput->set_name("Stylus");
+ 		m_uinput->set_vendor(info.vendor);
+-		m_uinput->set_product(info.product);
++		m_uinput->set_product(d6_pen ? 0x0c20 : info.product);
++		if (d6_pen)
++			m_uinput->set_bustype(BUS_USB);
+ 
+ 		m_uinput->set_evbit(EV_KEY);
+ 		m_uinput->set_evbit(EV_ABS);
+--- a/src/apps/daemon/uinput-device.hpp
++++ b/src/apps/daemon/uinput-device.hpp
+@@ -22,6 +22,7 @@ class UinputDevice {
+ private:
+ 	std::string m_name;
++	u16 m_bustype = BUS_VIRTUAL;
+	u16 m_vendor = 0;
+	u16 m_product = 0;
+	u16 m_version = 0;
+ 
+@@ -48,6 +49,18 @@ public:
+ 		m_name = std::move(name);
+ 	}
+ 
++	/*!
++	 * Sets the input bus type.
++	 *
++	 * Must be called before @ref create().
++	 *
++	 * @param[in] bustype The Linux input bus type.
++	 */
++	void set_bustype(const u16 bustype)
++	{
++		m_bustype = bustype;
++	}
++
+ 	/*!
+ 	 * Sets the vendor ID of the device.
+ 	 *
+@@ -154,7 +167,7 @@ public:
+ 	{
+ 		struct uinput_setup setup {};
+ 
+-		setup.id.bustype = BUS_VIRTUAL;
++		setup.id.bustype = m_bustype;
+ 		setup.id.vendor = m_vendor;
+ 		setup.id.product = m_product;
+ 		setup.id.version = m_version;
+--- a/src/ipts/device.hpp
++++ b/src/ipts/device.hpp
+@@ -79,6 +79,18 @@
+ 		return std::nullopt;
+ 	}
+ 
++	[[nodiscard]] bool d6_pen_worker() const
++	{
++		if (m_hid->vendor() != 0x045e || m_hid->product() != 0x0c1d)
++			return false;
++
++		const char *value = std::getenv("IPTSD_D6_PANEL");
++		if (value == nullptr)
++			return false;
++
++		return std::string_view {value} == "pen";
++	}
++
+ 	// The (platform specific) HID device interface
+ 	std::shared_ptr<hid::Device> m_hid;
+ 
+@@ -193,6 +205,9 @@
+ 	 */
+ 	void set_mode(const Mode mode) const
+ 	{
++		if (this->d6_pen_worker())
++			return;
++
+ 		const std::optional<u8> panel = this->d6_panel();
+ 		if (panel.has_value()) {
+ 			const u8 id = panel.value() == 0x3c ? 0x41 : 0x05;
+@@ -237,6 +252,20 @@
+ 		if (buffer.empty())
+ 			return false;
+ 
++		if (this->d6_pen_worker()) {
++			switch (buffer[0]) {
++			case 0x0b:
++			case 0x0d:
++			case 0x1a:
++			case 0x3d:
++			case 0x3f:
++			case 0x4c:
++				return true;
++			default:
++				return false;
++			}
++		}
++
+ 		const std::optional<u8> panel = this->d6_panel();
+ 		if (panel.has_value())
+ 			return buffer[0] == panel.value();
+-- 
+2.51.0

@@ -1,0 +1,35 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] dft: reject off-frequency D6 button and eraser assertions
+
+On D6, tilt can leak sufficient magnitude into button row zero to pass
+the absolute threshold while other frequency rows are much stronger.
+Require row zero dominance for button and eraser assertions on this device.
+Real eraser control captures also show row zero dominance.
+Do not change tip pressure, coordinates or other devices.
+Keep immediate release; the existing temporal filter remains in place.
+
+--- a/src/core/generic/dft.hpp
++++ b/src/core/generic/dft.hpp
+@@ -240,6 +240,22 @@
+ 			rubber = val > 0;
+ 		}
+ 
++		if ((button || rubber) && m_info.vendor == 0x045e &&
++		    m_info.product == 0x0c1d) {
++			// Compare combined-axis magnitudes without overflowing u32.
++			const u64 signal = static_cast<u64>(dft.x[0].magnitude) +
++			                   dft.y[0].magnitude;
++			for (std::size_t i = 1; i < std::min(dft.x.size(), dft.y.size()); ++i) {
++				const u64 other = static_cast<u64>(dft.x[i].magnitude) +
++				                  dft.y[i].magnitude;
++				if (signal <= other) {
++					button = false;
++					rubber = false;
++					break;
++				}
++			}
++		}
++
+ 		m_stylus.button = button;
+ 		m_stylus.rubber = rubber;
+ 	}

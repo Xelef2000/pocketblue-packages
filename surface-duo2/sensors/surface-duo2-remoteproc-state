@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+
+# ExecStopPost also runs when startup fails. Never touch another machine's
+# remote processors, even if this helper is called directly or during cleanup.
+/usr/libexec/surface-duo2-identify >/dev/null
+
+target_name=${1:?remoteproc name required}
+target_state=${2:?remoteproc state required}
+
+case "$target_state" in
+	start|stop) ;;
+	*) echo "invalid remoteproc state: $target_state" >&2; exit 2 ;;
+esac
+
+for name_file in /sys/class/remoteproc/remoteproc*/name; do
+	[ -r "$name_file" ] || continue
+	[ "$(cat "$name_file")" = "$target_name" ] || continue
+	state_file=${name_file%/name}/state
+	current_state=$(cat "$state_file")
+	case "$target_state:$current_state" in
+		start:running|stop:offline) exit 0 ;;
+	esac
+	echo "$target_state" > "$state_file"
+	exit 0
+done
+
+echo "remoteproc not found: $target_name" >&2
+exit 1
