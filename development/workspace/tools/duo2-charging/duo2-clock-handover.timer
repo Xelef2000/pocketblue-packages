@@ -1,0 +1,10 @@
+[Unit]
+Description=Wait for Duo 2 drivers before clock-domain handover
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

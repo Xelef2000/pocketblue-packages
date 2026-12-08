@@ -5,3 +5,8 @@ results_*/
 */*.log
 */*build
 *.log
+
+# Local Python and Rust build products
+__pycache__/
+*.py[cod]
+target/

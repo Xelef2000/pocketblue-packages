@@ -1,0 +1,40 @@
+From c8acf9e174574c6242efe89704f0dd9bd9d158be Mon Sep 17 00:00:00 2001
+From: Felix <felix@niederer.dev>
+Date: Tue, 1 Dec 2026 16:32:28 +0100
+Subject: [PATCH 10/12] fix tile order for rotated tiled outputs
+
+The tile rectangle is defined in the unrotated buffer, but the logical viewport is in oriented output space. Mapping it with the forward transform selects the opposite half for 90/270 degree rotations; the inverse transform selects the correct tile. Apply the same correction to the libinput tile offset so touch stays aligned with the compositor.
+---
+ src/backends/libinput/connection.cpp | 2 +-
+ src/compositor.cpp                   | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/backends/libinput/connection.cpp b/src/backends/libinput/connection.cpp
+index 32ed786af3..7e4b59c479 100644
+--- a/src/backends/libinput/connection.cpp
++++ b/src/backends/libinput/connection.cpp
+@@ -219,7 +219,7 @@ QPointF devicePointToGlobalPosition(const QPointF &devicePos, const BackendOutpu
+                                   tileInfo->tileLocation.y() * tileInfo->tileSizeInPixels.height(),
+                                   tileInfo->tileSizeInPixels.width(),
+                                   tileInfo->tileSizeInPixels.height());
+-        pos += QPointF(output->transform().map(tileDeviceRect, fullDeviceSize).topLeft());
++        pos += QPointF(output->transform().inverted().map(tileDeviceRect, fullDeviceSize).topLeft());
+     }
+     pos -= output->deviceOffset();
+     pos = pos / output->scale();
+diff --git a/src/compositor.cpp b/src/compositor.cpp
+index 3888c22f3f..beb5e57e98 100644
+--- a/src/compositor.cpp
++++ b/src/compositor.cpp
+@@ -1127,7 +1127,7 @@ void Compositor::assignOutputLayers(LogicalOutput *logicalOutput, BackendOutput
+                                           tileInfo->tileLocation.y() * tileInfo->tileSizeInPixels.height(),
+                                           tileInfo->tileSizeInPixels.width(),
+                                           tileInfo->tileSizeInPixels.height());
+-                const Rect tileOrientedRect = backendOutput->transform().map(tileDeviceRect, fullDeviceSize);
++                const Rect tileOrientedRect = backendOutput->transform().inverted().map(tileDeviceRect, fullDeviceSize);
+                 scaled = Rect(scaled.topLeft() + tileOrientedRect.topLeft(), tileOrientedRect.size());
+             }
+             view->setViewport(scaled.scaled(1.0 / backendOutput->scale()));
+-- 
+2.56.0
+

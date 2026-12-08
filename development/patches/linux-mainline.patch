@@ -1,0 +1,304 @@
+diff --git a/arch/arm64/boot/dts/qcom/sm8350-microsoft-surface-duo2.dts b/arch/arm64/boot/dts/qcom/sm8350-microsoft-surface-duo2.dts
+index 3bd5e57cbcda..6ed228cef7c7 100644
+--- a/arch/arm64/boot/dts/qcom/sm8350-microsoft-surface-duo2.dts
++++ b/arch/arm64/boot/dts/qcom/sm8350-microsoft-surface-duo2.dts
+@@ -36,6 +36,68 @@ vph_pwr: vph-pwr-regulator {
+ 		regulator-always-on;
+ 		regulator-boot-on;
+ 	};
++
++	wcn6855-pmu {
++		compatible = "qcom,wcn6855-pmu";
++
++		pinctrl-0 = <&wlan_en>;
++		pinctrl-names = "default";
++
++		wlan-enable-gpios = <&tlmm 64 GPIO_ACTIVE_HIGH>;
++
++		vddio-supply = <&vreg_s10b_1p8>;
++		vddaon-supply = <&vreg_s11b_0p95>;
++		vddpmu-supply = <&vreg_s12b_1p25>;
++		vddpmumx-supply = <&vreg_s2e_0p95>;
++		vddpmucx-supply = <&vreg_s11b_0p95>;
++		vddrfa0p95-supply = <&vreg_s11b_0p95>;
++		vddrfa1p3-supply = <&vreg_s12b_1p25>;
++		vddrfa1p9-supply = <&vreg_s1c_1p86>;
++		vddpcie1p3-supply = <&vreg_s12b_1p25>;
++		vddpcie1p9-supply = <&vreg_s1c_1p86>;
++
++		regulators {
++			vreg_pmu_rfa_cmn_0p8: ldo0 {
++				regulator-name = "vreg_pmu_rfa_cmn_0p8";
++			};
++
++			vreg_pmu_aon_0p8: ldo1 {
++				regulator-name = "vreg_pmu_aon_0p8";
++			};
++
++			vreg_pmu_wlcx_0p8: ldo2 {
++				regulator-name = "vreg_pmu_wlcx_0p8";
++			};
++
++			vreg_pmu_wlmx_0p8: ldo3 {
++				regulator-name = "vreg_pmu_wlmx_0p8";
++			};
++
++			vreg_pmu_btcmx_0p8: ldo4 {
++				regulator-name = "vreg_pmu_btcmx_0p8";
++			};
++
++			vreg_pmu_pcie_1p8: ldo5 {
++				regulator-name = "vreg_pmu_pcie_1p8";
++			};
++
++			vreg_pmu_pcie_0p9: ldo6 {
++				regulator-name = "vreg_pmu_pcie_0p9";
++			};
++
++			vreg_pmu_rfa_0p8: ldo7 {
++				regulator-name = "vreg_pmu_rfa_0p8";
++			};
++
++			vreg_pmu_rfa_1p2: ldo8 {
++				regulator-name = "vreg_pmu_rfa_1p2";
++			};
++
++			vreg_pmu_rfa_1p8: ldo9 {
++				regulator-name = "vreg_pmu_rfa_1p8";
++			};
++		};
++	};
+ };
+ 
+ &adsp {
+@@ -274,6 +336,19 @@ vreg_l13c_3p0: ldo13 {
+ 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+ 		};
+ 	};
++
++	regulators-2 {
++		compatible = "qcom,pmr735a-rpmh-regulators";
++		qcom,pmic-id = "e";
++
++		vdd-s2-supply = <&vph_pwr>;
++
++		vreg_s2e_0p95: smps2 {
++			regulator-name = "vreg_s2e_0p95";
++			regulator-min-microvolt = <950000>;
++			regulator-max-microvolt = <976000>;
++		};
++	};
+ };
+ 
+ &cdsp {
+@@ -291,7 +366,8 @@ &i2c11 {
+ 
+ &ipa {
+ 	qcom,gsi-loader = "self";
+-	memory-region = <&pil_ipa_fw_mem>;
++	/* Microsoft loads ipa_fws from the dedicated GSI PIL reservation. */
++	memory-region = <&pil_ipa_gsi_mem>;
+ 	status = "okay";
+ };
+ 
+@@ -300,11 +376,58 @@ &mpss {
+ 	firmware-name = "qcom/sm8350/microsoft/modem.mbn";
+ };
+ 
++&pcie0 {
++	perst-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
++	wake-gpios = <&tlmm 96 GPIO_ACTIVE_HIGH>;
++
++	pinctrl-0 = <&pcie0_default_state>;
++	pinctrl-names = "default";
++
++	status = "okay";
++
++	pcie@0 {
++		wifi@0 {
++			compatible = "pci17cb,1103";
++			reg = <0x10000 0x0 0x0 0x0 0x0>;
++
++			vddrfacmn-supply = <&vreg_pmu_rfa_cmn_0p8>;
++			vddaon-supply = <&vreg_pmu_aon_0p8>;
++			vddwlcx-supply = <&vreg_pmu_wlcx_0p8>;
++			vddwlmx-supply = <&vreg_pmu_wlmx_0p8>;
++			vddpcie1p8-supply = <&vreg_pmu_pcie_1p8>;
++			vddpcie0p9-supply = <&vreg_pmu_pcie_0p9>;
++			vddrfa0p8-supply = <&vreg_pmu_rfa_0p8>;
++			vddrfa1p2-supply = <&vreg_pmu_rfa_1p2>;
++			vddrfa1p8-supply = <&vreg_pmu_rfa_1p8>;
++		};
++	};
++};
++
++&pcie0_phy {
++	vdda-phy-supply = <&vreg_l5b_0p88>;
++	vdda-pll-supply = <&vreg_l6b_1p2>;
++
++	status = "okay";
++};
++
+ &qupv3_id_0 {
+ 	status = "okay";
+ };
+ 
+ &qupv3_id_1 {
++	firmware-name = "qcom/sm8350/microsoft/qupv3fw.elf";
++	status = "okay";
++};
++
++&i2c8 {
++	pinctrl-0 = <&sensor_i3c_se8_default>;
++	qcom,load-i3c-firmware-only;
++	status = "okay";
++};
++
++&i2c9 {
++	pinctrl-0 = <&sensor_i3c_se9_default>;
++	qcom,load-i3c-firmware-only;
+ 	status = "okay";
+ };
+ 
+@@ -315,6 +438,51 @@ &slpi {
+ 
+ &tlmm {
+ 	gpio-reserved-ranges = <4 4>, <12 4>, <56 4>, <76 4>;
++
++	sensor_i3c_se8_default: sensor-i3c-se8-default-state {
++		pins = "gpio36", "gpio37";
++		function = "ibi_i3c";
++		drive-strength = <2>;
++		bias-pull-up;
++	};
++
++	sensor_i3c_se9_default: sensor-i3c-se9-default-state {
++		pins = "gpio40", "gpio41";
++		function = "ibi_i3c";
++		drive-strength = <2>;
++		bias-pull-up;
++	};
++
++	pcie0_default_state: pcie0-default-state {
++		perst-pins {
++			pins = "gpio94";
++			function = "gpio";
++			drive-strength = <2>;
++			bias-pull-down;
++		};
++
++		clkreq-pins {
++			pins = "gpio95";
++			function = "pcie0_clkreqn";
++			drive-strength = <2>;
++			bias-pull-up;
++		};
++
++		wake-pins {
++			pins = "gpio96";
++			function = "gpio";
++			drive-strength = <2>;
++			bias-pull-up;
++		};
++	};
++
++	wlan_en: wlan-en-state {
++		pins = "gpio64";
++		function = "gpio";
++		drive-strength = <16>;
++		output-low;
++		bias-pull-down;
++	};
+ };
+ 
+ &uart2 {
+diff --git a/drivers/i2c/busses/i2c-qcom-geni.c b/drivers/i2c/busses/i2c-qcom-geni.c
+index d2f5055b0b10..b9c42db19630 100644
+--- a/drivers/i2c/busses/i2c-qcom-geni.c
++++ b/drivers/i2c/busses/i2c-qcom-geni.c
+@@ -117,6 +117,7 @@ struct geni_i2c_dev {
+ 	struct dma_chan *rx_c;
+ 	bool no_dma;
+ 	bool gpi_mode;
++	bool firmware_only;
+ 	bool abort_done;
+ 	bool is_tx_multi_desc_xfer;
+ 	u32 num_msgs;
+@@ -1082,6 +1083,32 @@ static int geni_i2c_probe(struct platform_device *pdev)
+ 		dev_err_probe(dev, ret, "Error turning on resources\n");
+ 		goto err_clk;
+ 	}
++
++	/*
++	 * Some sensor-hub-owned serial engines need Linux to restore protocol
++	 * firmware after boot firmware, but must not be exposed as Linux I2C
++	 * adapters. The remote sensor processor takes ownership afterwards.
++	 */
++	if (device_property_read_bool(dev, "qcom,load-i3c-firmware-only")) {
++		ret = geni_load_se_firmware(&gi2c->se, GENI_SE_I3C);
++		if (ret) {
++			dev_err_probe(dev, ret, "I3C firmware load failed: %d\n", ret);
++			goto err_resources;
++		}
++
++		clk_disable_unprepare(gi2c->core_clk);
++		ret = geni_se_resources_off(&gi2c->se);
++		if (ret)
++			goto err_dma;
++		ret = geni_icc_disable(&gi2c->se);
++		if (ret)
++			goto err_dma;
++
++		gi2c->firmware_only = true;
++		dev_info(dev, "I3C firmware loaded for sensor-hub ownership\n");
++		return 0;
++	}
++
+ 	proto = geni_se_read_proto(&gi2c->se);
+ 	if (proto == GENI_SE_INVALID_PROTO) {
+ 		ret = geni_load_se_firmware(&gi2c->se, GENI_SE_I2C);
+@@ -1175,6 +1202,9 @@ static void geni_i2c_remove(struct platform_device *pdev)
+ {
+ 	struct geni_i2c_dev *gi2c = platform_get_drvdata(pdev);
+ 
++	if (gi2c->firmware_only)
++		return;
++
+ 	i2c_del_adapter(&gi2c->adap);
+ 	release_gpi_dma(gi2c);
+ 	pm_runtime_disable(gi2c->se.dev);
+@@ -1184,6 +1214,9 @@ static void geni_i2c_shutdown(struct platform_device *pdev)
+ {
+ 	struct geni_i2c_dev *gi2c = platform_get_drvdata(pdev);
+ 
++	if (gi2c->firmware_only)
++		return;
++
+ 	/* Make client i2c transfers start failing */
+ 	i2c_mark_adapter_suspended(&gi2c->adap);
+ }
+diff --git a/drivers/pinctrl/qcom/pinctrl-sm8350.c b/drivers/pinctrl/qcom/pinctrl-sm8350.c
+index 8bd278c97171..256bcbe044d0 100644
+--- a/drivers/pinctrl/qcom/pinctrl-sm8350.c
++++ b/drivers/pinctrl/qcom/pinctrl-sm8350.c
+@@ -792,7 +792,8 @@ static const char * const gcc_gp3_groups[] = {
+ };
+ 
+ static const char * const ibi_i3c_groups[] = {
+-	"gpio36", "gpio37", "gpio56", "gpio57", "gpio60", "gpio61",
++	"gpio36", "gpio37", "gpio40", "gpio41", "gpio56", "gpio57",
++	"gpio60", "gpio61",
+ };
+ 
+ static const char * const jitter_bist_groups[] = {
+@@ -1423,8 +1424,8 @@ static const struct msm_pingroup sm8350_groups[] = {
+ 	[37] = PINGROUP(37, qup8, ibi_i3c, ddr_bist, _, _, _, _, _, _),
+ 	[38] = PINGROUP(38, qup8, _, _, _, _, _, _, _, _),
+ 	[39] = PINGROUP(39, qup8, usb2phy_ac, _, _, _, _, _, _, _),
+-	[40] = PINGROUP(40, qup9, ddr_bist, _, _, _, _, _, _, _),
+-	[41] = PINGROUP(41, qup9, ddr_bist, _, _, _, _, _, _, _),
++	[40] = PINGROUP(40, qup9, ibi_i3c, ddr_bist, _, _, _, _, _, _),
++	[41] = PINGROUP(41, qup9, ibi_i3c, ddr_bist, _, _, _, _, _, _),
+ 	[42] = PINGROUP(42, qup9, qup_l6, _, _, _, _, _, _, _),
+ 	[43] = PINGROUP(43, qup9, ddr_pxi3, _, _, _, _, _, _, _),
+ 	[44] = PINGROUP(44, qup10, qspi0, sdc40, ddr_pxi3, _, _, _, _, _),

@@ -1,0 +1,30 @@
+From 41a0f22f8e299e89cfb4923f9aebe9e7c8b3c064 Mon Sep 17 00:00:00 2001
+From: Felix <felix@niederer.dev>
+Date: Tue, 1 Dec 2026 12:34:56 +0100
+Subject: [PATCH 07/12] wayland: hide non-primary tiled outputs from output
+ management
+
+kscreen and other output-management clients only need the primary connector of a complete tile group. Offering the other parts made one physical monitor appear as multiple displays and let clients configure them independently.
+---
+ src/wayland_server.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/wayland_server.cpp b/src/wayland_server.cpp
+index 0d84b0f793..67496487fa 100644
+--- a/src/wayland_server.cpp
++++ b/src/wayland_server.cpp
+@@ -268,7 +268,10 @@ void WaylandServer::registerXdgGenericWindow(Window *window)
+ 
+ void WaylandServer::handleOutputAdded(BackendOutput *output)
+ {
+-    if (!output->isPlaceholder() && !output->isNonDesktop()) {
++    // A complete DRM tile group is presented as one logical output. Do not
++    // advertise the non-primary parts separately, otherwise display settings
++    // shows two monitors for one physical panel.
++    if (!output->isPlaceholder() && !output->isNonDesktop() && !workspace()->isNonPrimaryTileOutput(output)) {
+         m_outputDeviceRegistry->offer(output);
+     }
+ }
+-- 
+2.56.0
+

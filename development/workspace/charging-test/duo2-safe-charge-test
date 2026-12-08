@@ -1,0 +1,14 @@
+#!/bin/sh
+
+i=0
+while [ "$i" -lt 200 ]; do
+	path=/sys/class/power_supply/qcom-battmgr-usb/input_current_limit
+	if [ -w "$path" ]; then
+		echo 1000000 > "$path"
+		exit 0
+	fi
+	i=$((i + 1))
+	sleep 0.1
+done
+
+exit 1

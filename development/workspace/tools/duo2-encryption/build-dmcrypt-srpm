@@ -1,0 +1,37 @@
+#!/bin/bash
+# Offline, private, separately versioned kernel source candidate; no install.
+set -euo pipefail
+umask 077
+if [[ $# != 2 ]]; then echo 'usage: build-dmcrypt-srpm VERIFIED_PB3_SRPM NEW_OUTPUT_DIR' >&2; exit 2; fi
+input=$(realpath "$1")
+out=$2
+[[ -f "$input" && ! -L "$1" ]]
+[[ ! -e "$out" && ! -L "$out" ]]
+echo 'cc089de73737a30077ad4ae018f56eedbb9a245425501f280690078152348fb0  '"$input" | sha256sum -c - >/dev/null
+mkdir -m 700 "$out"
+out=$(realpath "$out")
+mkdir "$out/SOURCES" "$out/SPECS" "$out/SRPMS"
+(cd "$out/SOURCES" && rpm2cpio "$input" | cpio -id --quiet)
+(cd "$out/SOURCES" && sha512sum -c SHA512SUMS) > "$out/source-check.log"
+python3 - "$out/SOURCES/fedora.config" "$out/SOURCES/kernel-surface-duo2.spec" "$out/SPECS/kernel-surface-duo2.spec" <<'PY'
+from pathlib import Path
+import sys
+config, oldspec, newspec = map(Path, sys.argv[1:])
+s=config.read_text()
+old='CONFIG_LOCALVERSION="-duo2-pb3"'
+assert s.count(old)==1
+assert 'CONFIG_DM_CRYPT=' not in s
+config.write_text(s.replace(old, 'CONFIG_LOCALVERSION="-duo2-pb5"') + '\nCONFIG_DM_CRYPT=m\n')
+s=oldspec.read_text()
+for old,new in [('%global kver 7.2.0-rc7-duo2-pb3','%global kver 7.2.0-rc7-duo2-pb5'), ('Release:        3%{?dist}','Release:        5%{?dist}')]:
+    assert s.count(old)==1
+    s=s.replace(old,new)
+anchor="grep -qx 'CONFIG_NF_CONNTRACK_NETBIOS_NS=m' .config\n"
+assert s.count(anchor)==1
+s=s.replace(anchor, anchor + "grep -qx 'CONFIG_DM_CRYPT=m' .config\ntest -s drivers/md/dm-crypt.ko\n")
+newspec.write_text(s)
+PY
+(cd "$out/SOURCES" && awk '{print $2}' SHA512SUMS | xargs sha512sum > SHA512SUMS.new && mv SHA512SUMS.new SHA512SUMS && sha512sum -c SHA512SUMS) > "$out/candidate-check.log"
+rpmbuild -bs --target aarch64 --define "_topdir $out" "$out/SPECS/kernel-surface-duo2.spec" > "$out/srpm-build.log" 2>&1
+(cd "$out/SRPMS" && sha256sum *.src.rpm > SHA256SUMS)
+printf 'Source-only pb5 candidate: %s/SRPMS\n' "$out"

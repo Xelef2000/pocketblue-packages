@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+for worker in left right pen; do
+    systemctl is-active --quiet "iptsd-duo2@$worker.service"
+done
+# Active alone is insufficient: the pen failure fallback can replace Rust with
+# iptsd under the same unit name. Do not start this trial in that state.
+systemctl show --property=ExecStart --value iptsd-duo2@pen.service |
+    grep -Fq '/usr/local/libexec/duo2-rust-pen-20261110-01/run-pen'
+# The shared target requires both touch workers and stops its PartOf pen unit
+# when either is stopped. Manage that transition explicitly, then restart pen.
+# ExecStopPost restores the complete target on every exit path.
+systemctl stop surface-duo2-input.target
+systemctl start iptsd-duo2@pen.service
+systemctl is-active --quiet iptsd-duo2@pen.service
+exec /usr/local/libexec/duo2-rust-touch-trial-20261110-01/touch-trial /dev/hidraw0 /var/tmp/duo2-touch-rust-20261110-01 --emit-trial 30

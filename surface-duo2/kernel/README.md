@@ -39,6 +39,23 @@ phase-11 tools and is built against this kernel, never copied as an old `.ko`.
 
 ## Reproduction
 
+### pb4 SPI-HID probe candidate
+
+`0028-spi-hid-defer-probe-irq.patch` is a separate diagnostic candidate,
+applied after candidate.patch in revision 4 (`7.2.0-rc7-duo2-pb4`). It registers
+the probe IRQ with IRQF_NO_AUTOEN and enables it after reset release/settle,
+preventing input callbacks during initial power/reset sequencing. The existing
+error-recovery path already defers IRQ enable, but probe did not.
+
+Sept 28: zero-fuzz dry-run against the reconstructed tree passed; an isolated
+external-module compilation against the prepared arm64 build succeeded. This
+is a compile check only, not a module suitable for installing over the phone's
+built-in driver. Existing unused-function/label warnings remain.
+Hardware validation must check cold/warm boot handshake and retained delivery
+of the falling-edge reset response. No change to DT IRQ trigger is proposed.
+Do not claim the observed timeout is fixed until tested in a separate boot
+candidate with the current kernel retained as rollback.
+
 Revision 2 (`7.2.0-rc7-duo2-pb2`) enables `CONFIG_NFT_FIB_INET=m`.
 The pb1 desktop VM rejected firewalld's `fib saddr . iif oif missing drop`
 expression in an inet table; its separate IPv4/IPv6 backends were already

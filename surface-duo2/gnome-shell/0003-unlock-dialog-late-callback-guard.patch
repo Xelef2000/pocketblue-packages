@@ -1,0 +1,55 @@
+--- a/js/ui/unlockDialog.js
++++ b/js/ui/unlockDialog.js
+@@ -524,6 +524,8 @@
+ 
+         parentActor.add_child(this);
+ 
++        this._destroying = false;
++
+         this._gdmClient = new Gdm.Client();
+ 
+         try {
+@@ -774,6 +776,11 @@
+     }
+ 
+     _maybeDestroyAuthPrompt() {
++        // A cancelled swipe can finish while the dialog is being disposed.
++        // Do not restore focus to a dialog that is going away.
++        if (this._destroying)
++            return;
++
+         const focus = global.stage.key_focus;
+         if (focus === null ||
+             (this._authPrompt && this._authPrompt.contains(focus)) ||
+@@ -814,6 +821,9 @@
+     }
+ 
+     _setTransitionProgress(progress) {
++        if (this._destroying)
++            return;
++
+         this._promptBox.visible = progress > 0;
+         this._clock.visible = progress < 1;
+ 
+@@ -887,6 +897,9 @@
+     }
+ 
+     _swipeEnd(tracker, duration, endProgress) {
++        if (this._destroying)
++            return;
++
+         this._activePage = endProgress
+             ? this._promptBox
+             : this._clock;
+@@ -907,6 +920,11 @@
+     }
+ 
+     _onDestroy() {
++        // Action cleanup may still emit swipe cancellation after destroy
++        // handlers run. Prevent it from animating children or reclaiming focus.
++        this._destroying = true;
++        this._adjustment.remove_transition('value');
++
+         this.popModal();
+ 
+         if (this._idleWatchId) {

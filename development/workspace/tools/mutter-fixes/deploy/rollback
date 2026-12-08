@@ -1,0 +1,21 @@
+#!/bin/sh
+# Remove only this trial's user-shell override. Requires root.
+set -eu
+desktop=/var/home/felix/.config/systemd/user/org.gnome.Shell@user.service.d/90-duo2-tablet-proximity.conf
+greeter=/etc/systemd/user/org.gnome.Shell@gdm.service.d/90-duo2-tablet-proximity.conf
+# Validate both before removing either; preserve unrelated administrator edits.
+for dropin in "$desktop" "$greeter"; do
+    if test -e "$dropin"; then
+        cmp -s "$dropin" /usr/local/lib/duo2-mutter-proximity-20261111/90-duo2-tablet-proximity.conf || {
+            echo 'Trial override changed; refusing to remove it' >&2
+            exit 1
+        }
+    fi
+done
+rm -f -- "$desktop" "$greeter"
+systemctl --user -M felix@ daemon-reload
+if systemctl --user -M gdm-greeter@ show-environment >/dev/null 2>&1; then
+    systemctl --user -M gdm-greeter@ daemon-reload
+fi
+# The existing process retains its mapped library until session restart.
+echo 'Trial override removed; log out/in to return to packaged Mutter.'

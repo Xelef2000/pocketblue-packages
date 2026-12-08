@@ -10,7 +10,7 @@ Read from the running phone on 2026-09-22:
 | Component | Installed pmOS version | Fedora migration |
 | --- | --- | --- |
 | Kernel | linux-microsoft-surface-duo2 7.2_rc7-r69 | Reconstructed pb1 boots Fedora RAM diagnostic on hardware; binary RPM and bootc integration validation pending |
-| Device integration | device-microsoft-surface-duo2 0.1-r55 | Text payload recovered in reference/device-r55; audio/pen descriptions packaged in hardware-config; service integration pending |
+| Device integration | device-microsoft-surface-duo2 0.1-r55 | Text payload recovered in reference/device-r55; audio/pen descriptions packaged in hardware-config; pen-charging quick setting in pen-settings; service integration pending |
 | Input | iptsd 3.1.0-r33 | Fedora RPM daemon delivers touch on both panels and pen events in pb1 RAM test; desktop mapping/precision/suspend pending |
 | Sensor library | libssc 0.4.4-r60 | Five-patch candidate in common/libssc, COPR succeeded; r60 equivalence unverified |
 | Sensor proxy | iio-sensor-proxy 3.9-r60 | Three-patch candidate COPR succeeded; r60 equivalence unverified |
@@ -70,3 +70,31 @@ pb1 tests also confirmed kernel boot, USB SSH and basic iptsd event delivery
 before and after pen use, without mounting the installed pmOS partitions.
 These narrow checks do not establish a usable Pocketblue desktop or complete
 hardware support. Detailed evidence is in the parent workspace migration log.
+
+## Plasma Mobile pen-charging quick setting
+
+[pen-settings/](pen-settings/) packages a Plasma Mobile quick-settings card for
+the wireless pen charger. It reads the regulator-output state through
+`surface-duo2-pen-charger status` and toggles it through a sudoers rule limited
+to that one helper. Build it with
+`scripts/build-duo2-pen-settings-rpm`; install the resulting noarch RPM into
+the Plasma Mobile image or transient `/usr` overlay.
+
+## Plasma Mobile KWin fork
+
+The Plasma Mobile trial still needs the kernel's standard `2x1` DRM tile group
+presented as one logical monitor. Mutter already does that; KWin 6.8 does not.
+[kwin/](kwin/) backports KDE KWin merge request `!1174` and adds rotation-aware
+tile viewports, tiled touch mapping, tile configuration propagation and
+non-primary tile hiding. The AArch64 RPM was built and hardware-tested in a
+transient overlay on 2026-12-01; see `artifacts/duo2-kwin-tiled-20261201/`.
+
+## Installation and development sources
+
+See the [Pocketblue Duo 2 flashing guide](https://github.com/Xelef2000/pocketblue/blob/surface-duo2/devices/microsoft-surface-duo2/FLASHING.md)
+for the fresh-device installation sequence and outstanding gates. Package
+source publication does not publish a bootable system image.
+
+The [development snapshot](../development/README.md) preserves the companion
+workspace tools, Rust input sources, investigation notes and kernel/Project Mu
+changes needed to continue the bring-up. Private images and firmware stay local.

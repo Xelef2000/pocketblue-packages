@@ -1,0 +1,31 @@
+#!/usr/bin/python3
+"""Release pb3 boot-held domains after every real GCC consumer has bound."""
+from pathlib import Path
+import platform
+
+if platform.release() != '7.2.0-rc7-duo2-pb3':
+    print('Skipping handover: kernel is not the validated Duo pb3 kernel')
+    raise SystemExit(0)
+if b'microsoft,surface-duo2' not in Path('/proc/device-tree/compatible').read_bytes().split(b'\0'):
+    raise SystemExit('Not a Surface Duo 2')
+
+gcc = Path('/sys/bus/platform/devices/100000.clock-controller')
+state = gcc / 'state_synced'
+if state.read_text().strip() == '1':
+    raise SystemExit(0)
+if state.read_text().strip() != '0':
+    raise SystemExit('Unexpected GCC synchronization state')
+consumers = [(link / 'consumer').resolve(strict=True) for link in gcc.glob('consumer:*')]
+if len(consumers) < 15:
+    raise SystemExit('Incomplete GCC consumer inventory; retry later')
+unbound = {p.name for p in consumers if not (p / 'driver').exists()}
+if unbound != {'3d6a000.gmu'}:
+    raise SystemExit('GCC consumers not ready: ' + ','.join(sorted(unbound)))
+gmu = Path('/sys/bus/platform/devices/3d6a000.gmu')
+if b'qcom,adreno-gmu-660.1' not in (gmu / 'of_node/compatible').read_bytes().split(b'\0'):
+    raise SystemExit('Unexpected GMU identity')
+# Driver core's supported one-time handover. GMU is managed by Adreno on pb3.
+state.write_text('1')
+if state.read_text().strip() != '1':
+    raise SystemExit('GCC handover did not complete')
+print('Released Duo pb3 boot-held power domains')

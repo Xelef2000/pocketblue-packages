@@ -1,0 +1,1 @@
+SUBSYSTEM=="input", ATTRS{name}=="Duo2 Rust isolated touch check*", ENV{ID_SEAT}="seat-duo2-check"

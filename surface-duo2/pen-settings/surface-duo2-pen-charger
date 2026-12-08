@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+
+state_path=/sys/devices/platform/pen-charger/state
+
+if [ ! -r "$state_path" ]; then
+	echo "surface-duo2-pen-charger: pen charger is unavailable" >&2
+	exit 1
+fi
+
+case "${1:-status}" in
+	status)
+		cat "$state_path"
+		;;
+	on|enable|enabled)
+		if [ "$(id -u)" -ne 0 ]; then
+			echo "surface-duo2-pen-charger: must be run as root to change state" >&2
+			exit 1
+		fi
+		printf '%s\n' enabled > "$state_path"
+		cat "$state_path"
+		;;
+	off|disable|disabled)
+		if [ "$(id -u)" -ne 0 ]; then
+			echo "surface-duo2-pen-charger: must be run as root to change state" >&2
+			exit 1
+		fi
+		printf '%s\n' disabled > "$state_path"
+		cat "$state_path"
+		;;
+	*)
+		echo "usage: surface-duo2-pen-charger [status|on|off]" >&2
+		exit 2
+		;;
+esac

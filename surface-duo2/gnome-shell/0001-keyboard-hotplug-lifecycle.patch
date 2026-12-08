@@ -1,0 +1,92 @@
+Subject: [PATCH] keyboard: release hotplug state and callbacks safely
+
+Testing candidate against Fedora gnome-shell 50.5-1.fc44. Cache the last
+input device type instead of a removable GObject, reject missing event
+actors, and release keyboard height callbacks and rest timers on destroy.
+No Surface-specific mappings or event suppression are introduced.
+
+--- a/js/ui/keyboard.js
++++ b/js/ui/keyboard.js
+@@ -1054,12 +1054,18 @@
+         this._seat = global.stage.context.get_backend().get_default_seat();
+         this._seat.connect('notify::touch-mode', this._syncEnabled.bind(this));
+ 
+-        this._lastDevice = null;
++        // Devices may disappear during touch transport recovery. Only retain
++        // the type needed for OSK policy, not a potentially disposed device.
++        this._lastDeviceType = null;
+         global.backend.connect('last-device-changed', (backend, device) => {
+-            if (device.device_type === Clutter.InputDeviceType.KEYBOARD_DEVICE)
++            if (!device)
+                 return;
+ 
+-            this._lastDevice = device;
++            const deviceType = device.get_device_type();
++            if (deviceType === Clutter.InputDeviceType.KEYBOARD_DEVICE)
++                return;
++
++            this._lastDeviceType = deviceType;
+             this._syncEnabled();
+         });
+ 
+@@ -1087,11 +1093,7 @@
+     }
+ 
+     _lastDeviceIsTouchscreen() {
+-        if (!this._lastDevice)
+-            return false;
+-
+-        const deviceType = this._lastDevice.get_device_type();
+-        return deviceType === Clutter.InputDeviceType.TOUCHSCREEN_DEVICE;
++        return this._lastDeviceType === Clutter.InputDeviceType.TOUCHSCREEN_DEVICE;
+     }
+ 
+     _syncEnabled() {
+@@ -1155,6 +1157,8 @@
+             return false;
+ 
+         const actor = global.stage.get_event_actor(event);
++        if (!actor)
++            return false;
+ 
+         if (Main.layoutManager.keyboardBox.contains(actor) ||
+             !!actor._extendedKeys || !!actor.extendedKey) {
+@@ -1243,6 +1247,8 @@
+         }
+ 
+         this._clearShowIdle();
++        this._clearKeyboardRestTimer();
++        this._disconnectKeyboardHeightNotify();
+ 
+         this._keyboardController.setOskCompletion(false);
+         this._keyboardController.destroy();
+@@ -1791,20 +1797,25 @@
+     }
+ 
+     _animateShowComplete() {
++        this._disconnectKeyboardHeightNotify();
+         const keyboardBox = Main.layoutManager.keyboardBox;
+         this._keyboardHeightNotifyId = keyboardBox.connect('notify::height', () => {
+             this.translation_y = -this.height;
+         });
+     }
+ 
+-    _animateHide() {
+-        if (this._focusWindow)
+-            this._animateWindow(this._focusWindow, false);
+-
++    _disconnectKeyboardHeightNotify() {
+         if (this._keyboardHeightNotifyId) {
+             Main.layoutManager.keyboardBox.disconnect(this._keyboardHeightNotifyId);
+             this._keyboardHeightNotifyId = 0;
+         }
++    }
++
++    _animateHide() {
++        if (this._focusWindow)
++            this._animateWindow(this._focusWindow, false);
++
++        this._disconnectKeyboardHeightNotify();
+         this.ease({
+             translation_y: 0,
+             opacity: 0,

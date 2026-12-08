@@ -1,0 +1,43 @@
+From a97c5d45cda78d88ab592216ee0ba2362dc2f274 Mon Sep 17 00:00:00 2001
+From: Felix <felix@niederer.dev>
+Date: Tue, 1 Dec 2026 12:34:28 +0100
+Subject: [PATCH 06/12] outputconfigurationstore: keep tile parts in sync with
+ the primary tile
+
+Without this, rotating or changing the refresh rate of the tiled logical output could leave the non-primary DRM connector at its old transform, scale or mode. Copy those properties from the primary tile so both panels always describe the same physical monitor.
+---
+ src/outputconfigurationstore.cpp | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/src/outputconfigurationstore.cpp b/src/outputconfigurationstore.cpp
+index 48ad72023c..503be91188 100644
+--- a/src/outputconfigurationstore.cpp
++++ b/src/outputconfigurationstore.cpp
+@@ -178,6 +178,24 @@ void OutputConfigurationStore::applyAdjustments(OutputConfiguration &config, con
+             primary = output;
+         }
+         auto primaryCfg = config.changeSet(primary);
++        if (primary != output) {
++            // The parts of one tiled display are configured as a unit. Mirror the
++            // properties that would otherwise leave the panels with different
++            // geometry, scale or refresh rate.
++            cfg->enabled = primaryCfg->enabled.value_or(primary->isEnabled());
++            cfg->transform = primaryCfg->transform.value_or(primary->transform());
++            cfg->manualTransform = primaryCfg->manualTransform.value_or(primary->manualTransform());
++            cfg->scale = primaryCfg->scaleSetting.value_or(primary->scaleSetting());
++            cfg->scaleSetting = cfg->scale;
++            cfg->deviceOffset = QPoint();
++            if (const auto primaryMode = primary->currentMode()) {
++                const OutputModeline wanted = primaryCfg->currentMode.value_or(primaryMode->modeline());
++                if (const auto matched = wanted.match(output->modes())) {
++                    cfg->currentMode = matched->modeline();
++                }
++            }
++            continue;
++        }
+         const auto srcIt = std::ranges::find_if(enabledOutputs, [&primaryCfg, &config, primary](BackendOutput *other) {
+             if (primary == other) {
+                 return false;
+-- 
+2.56.0
+

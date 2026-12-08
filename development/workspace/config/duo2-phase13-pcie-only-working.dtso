@@ -1,0 +1,48 @@
+/dts-v1/;
+/plugin/;
+
+/*
+ * PCIe0-only diagnostic overlay for the preserved working Phase 11 DTB.
+ * Numeric base phandles are intentional: that DTB was built without
+ * __symbols__, so this overlay is tied to its verified base hash.
+ */
+&{/soc@0/pinctrl@f100000} {
+	pcie0_test_default: pcie0-test-default-state {
+		perst-pins {
+			pins = "gpio94";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+
+		clkreq-pins {
+			pins = "gpio95";
+			function = "pcie0_clkreqn";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		wake-pins {
+			pins = "gpio96";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+	};
+};
+
+&{/soc@0/pcie@1c00000} {
+	/* phandle 0x41 is TLMM in base DTB 63f06d2e... */
+	perst-gpios = <0x41 94 1>;
+	wake-gpios = <0x41 96 0>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&pcie0_test_default>;
+	status = "okay";
+};
+
+&{/soc@0/phy@1c06000} {
+	/* phandles 0x5a/0x5b are PM8350B L5/L6 in the same base DTB. */
+	vdda-phy-supply = <0x5a>;
+	vdda-pll-supply = <0x5b>;
+	status = "okay";
+};

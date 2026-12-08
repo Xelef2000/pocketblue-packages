@@ -1,0 +1,2 @@
+# Opt-in installed only by surface-duo2-input-resume.
+# Tested on Duo 2 pb3; rebind plus worker startup takes about 15 seconds.

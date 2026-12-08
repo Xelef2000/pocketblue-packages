@@ -1,4 +1,5 @@
 """Offline provenance checks; never contacts or changes a device."""
+import configparser
 import hashlib
 import json
 from pathlib import Path
@@ -52,7 +53,6 @@ class DeviceSources(unittest.TestCase):
         paths = (
             "usr/share/alsa/ucm2/Microsoft/SurfaceDuo2/SurfaceDuo2.conf",
             "usr/share/alsa/ucm2/Microsoft/SurfaceDuo2/HiFi.conf",
-            "usr/share/libwacom/surface-duo2.tablet",
         )
         for name in paths:
             with self.subTest(name=name):
@@ -60,6 +60,19 @@ class DeviceSources(unittest.TestCase):
                     (REFERENCE / name).read_bytes(),
                     (ROOT / "surface-duo2/hardware-config" / Path(name).name).read_bytes(),
                 )
+
+    def test_tablet_profile_preserves_geometry_and_adds_system_integration(self):
+        archived = configparser.ConfigParser()
+        archived.read(REFERENCE / "usr/share/libwacom/surface-duo2.tablet")
+        current = configparser.ConfigParser()
+        current.read(ROOT / "surface-duo2/hardware-config/surface-duo2.tablet")
+        self.assertEqual(current["Device"]["IntegratedIn"], "Display;System")
+        self.assertEqual(archived["Device"]["IntegratedIn"], "Display")
+        # Only integration changes: preserve device identity, geometry and features.
+        current["Device"]["IntegratedIn"] = "Display"
+        self.assertEqual(dict(current["Device"]), dict(archived["Device"]))
+        self.assertEqual(dict(current["Features"]), dict(archived["Features"]))
+        self.assertEqual(current.sections(), archived.sections())
 
     def test_local_input_sources_match_accepted_manifest(self):
         source = ROOT / "surface-duo2/iptsd"

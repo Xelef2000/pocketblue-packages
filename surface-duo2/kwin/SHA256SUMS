@@ -1,0 +1,16 @@
+667d62447fdbc9fe0a760efee7c44e96c988384a5ad86fac49be7576d52010c2  c9d720793bbcef9483ab290673032d39441c0e6f.patch
+78ce7fd2963b34d7036bfba778a25c4fdb51117ef1cfafdf2a3d1a2f23eb0152  kwin-6.8.2.tar.xz.sig
+5a9e14f71d794d479b7e11163c5ed796c6d8acdea98031758e5b7f6447b125a9  macros.kwin.in
+04aceaa798d621dc48080d6d09d995f24e0a69669ab1b03e405350ddb2f49359  kwin.spec
+0b7d9712095c0f56a73f6347504d6c17a30e7ce7aa3dae0fe8cd8d8b1948579d  patches/0001-backends-drm-virtual-add-tile-information-for-output.patch
+67b9e040e000f946373b4c4624a40be21b6f0afc05e1c48405f4e5d027b75972  patches/0002-improve-support-for-tiled-displays.patch
+5946c826baccad973e0da24ecfa3b5bdfd9aad683165db63f13130f7eba139ef  patches/0003-draft-add-a-test-for-rotation-on-tiled-displays.patch
+e29c5b37b1d0040e501a2422f627ecb8c6d7dfd1380df986388cd95971c86837  patches/0004-fix-tiled-output-viewport-mapping-for-rotated-output.patch
+84e35961bcba1024e581d5b31e2037691df6cdb4c5b750368c633a402f4619cd  patches/0005-backends-libinput-map-touch-input-into-the-correct-t.patch
+6b90e0605dbd9ae88d286fb4544525eac4f82647abb2a1b879422121847cf699  patches/0006-outputconfigurationstore-keep-tile-parts-in-sync-wit.patch
+867688173a5136455719b60a764d0fff7284036bfecedffd9e05ea85c08dc34c  patches/0007-wayland-hide-non-primary-tiled-outputs-from-output-m.patch
+c38d1c7d95097278d77794e959b8f996bd70ab073937cc2c48d9b302135138e7  patches/0008-workspace-accept-a-const-backend-output-in-the-tile-.patch
+7d95ea9c1922cf8739f3b48a91a322580b2c77949362b1204ebfcf43304e5fae  patches/0009-wayland-decide-tile-visibility-from-the-backend-not-.patch
+ad423d481eb55b0d79393f4e70448cabfc3702d1aebba4804e204e439bf8777d  patches/0010-fix-tile-order-for-rotated-tiled-outputs.patch
+ed648e2ba1533517dbff09a679922a1bb3b3bec5a3569b3839df10f1080dd7db  patches/0011-backends-libinput-rotate-the-combined-pen-with-a-til.patch
+a9b4a3ffa26d64b2451e520bd3ab1c813d0a4d80c4af83ab59455e97a86e4d62  patches/0012-backends-libinput-use-the-inverse-transform-for-the-.patch

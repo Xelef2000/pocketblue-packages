@@ -1,0 +1,7 @@
+[Unit]
+Description=Restore the existing Duo 2 iptsd pen worker
+ConditionPathExists=/etc/systemd/system/iptsd-duo2@pen.service.d/90-rust-pipeline.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/duo2-rust-pen-20261110-01/rollback

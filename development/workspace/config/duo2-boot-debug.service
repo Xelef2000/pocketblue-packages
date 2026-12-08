@@ -1,0 +1,11 @@
+[Unit]
+Description=Capture early Surface Duo 2 USB diagnostics
+After=local-fs.target
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/duo2-boot-debug.sh
+
+[Install]
+WantedBy=multi-user.target

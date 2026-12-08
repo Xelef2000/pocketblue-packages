@@ -8,6 +8,15 @@ SOURCE = Path(__file__).resolve().parents[1] / "surface-duo2/sensors"
 
 
 class SensorIntegration(unittest.TestCase):
+    def test_selinux_qrtr_policy_is_scoped(self):
+        policy = (SOURCE / "surface-duo2-sensors.cil").read_text()
+        self.assertIn("(allow iiosensorproxy_t self (qipcrtr_socket", policy)
+        self.assertNotIn("permissive", policy)
+        self.assertNotIn("unconfined", policy)
+        spec = (SOURCE / "surface-duo2-sensors.spec").read_text()
+        self.assertIn("%selinux_modules_install", spec)
+        self.assertIn("%selinux_modules_uninstall surface-duo2-sensors", spec)
+
     def identify(self, data):
         with tempfile.TemporaryDirectory() as temporary:
             compatible = Path(temporary) / "compatible"

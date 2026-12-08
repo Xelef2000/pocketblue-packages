@@ -1,0 +1,65 @@
+From 4369b8ba825dd1f6834e56709c543745589d9bbc Mon Sep 17 00:00:00 2001
+From: Felix <felix@niederer.dev>
+Date: Tue, 1 Dec 2026 12:35:44 +0100
+Subject: [PATCH 08/12] workspace: accept a const backend output in the
+ tile-group lookup
+
+findOutput takes a const BackendOutput pointer in 6.8, while the tile helper was declared for non-const pointers only.
+---
+ src/workspace.cpp | 19 ++++++++++++++-----
+ src/workspace.h   |  1 +
+ 2 files changed, 15 insertions(+), 5 deletions(-)
+
+diff --git a/src/workspace.cpp b/src/workspace.cpp
+index 946dce96c0..6b4d63aa52 100644
+--- a/src/workspace.cpp
++++ b/src/workspace.cpp
+@@ -1319,12 +1319,12 @@ LogicalOutput *Workspace::findOutput(const BackendOutput *backendOutput) const
+     }
+ 
+     const auto it = std::ranges::find_if(m_outputs, [this, backendOutput](LogicalOutput *logical) {
+-        BackendOutput *primary = primaryTileGroupOutput(backendOutput);
+-        if (!primary) {
+-            primary = backendOutput;
++        if (BackendOutput *primary = primaryTileGroupOutput(backendOutput)) {
++            return logical->backendOutput() == primary
++                || logical->uuid() == primary->replicationSource();
+         }
+-        return logical->backendOutput() == primary
+-            || logical->uuid() == primary->replicationSource();
++        return logical->backendOutput() == backendOutput
++            || logical->uuid() == backendOutput->replicationSource();
+     });
+     return it == m_outputs.end() ? nullptr : *it;
+ }
+@@ -1344,6 +1344,15 @@ BackendOutput *Workspace::primaryTileGroupOutput(BackendOutput *output) const
+     }
+ }
+ 
++BackendOutput *Workspace::primaryTileGroupOutput(const BackendOutput *output) const
++{
++    if (output->tileInfo()) {
++        return primaryTileGroupOutput(output->tileInfo()->groupId);
++    } else {
++        return nullptr;
++    }
++}
++
+ bool Workspace::isNonPrimaryTileOutput(BackendOutput *output) const
+ {
+     const auto primary = primaryTileGroupOutput(output);
+diff --git a/src/workspace.h b/src/workspace.h
+index 6a29b6f39b..f62bbbc2d9 100644
+--- a/src/workspace.h
++++ b/src/workspace.h
+@@ -332,6 +332,7 @@ public:
+     LogicalOutput *outputAt(const QPointF &pos) const;
+     BackendOutput *primaryTileGroupOutput(int tileGroupId) const;
+     BackendOutput *primaryTileGroupOutput(BackendOutput *output) const;
++    BackendOutput *primaryTileGroupOutput(const BackendOutput *output) const;
+     bool isNonPrimaryTileOutput(BackendOutput *output) const;
+ 
+     /**
+-- 
+2.56.0
+

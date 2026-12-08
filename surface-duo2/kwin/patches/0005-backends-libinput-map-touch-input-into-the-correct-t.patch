@@ -1,0 +1,36 @@
+From f926667ba88027c95c89c11180c49a493a37984c Mon Sep 17 00:00:00 2001
+From: Felix <felix@niederer.dev>
+Date: Tue, 1 Dec 2026 12:30:37 +0100
+Subject: [PATCH 05/12] backends/libinput: map touch input into the correct
+ tile of a tiled output
+
+The DRM backend now exposes a complete tile group as one logical output, but touch coordinates were still mapped as if each connector covered the whole logical output. Offset the transformed point by the tile's oriented position inside the complete panel. Both touch controllers can then stay associated with their physical connector.
+---
+ src/backends/libinput/connection.cpp | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/src/backends/libinput/connection.cpp b/src/backends/libinput/connection.cpp
+index 9972b3d58e..32ed786af3 100644
+--- a/src/backends/libinput/connection.cpp
++++ b/src/backends/libinput/connection.cpp
+@@ -210,6 +210,17 @@ QPointF devicePointToGlobalPosition(const QPointF &devicePos, const BackendOutpu
+     default:
+         Q_UNREACHABLE();
+     }
++    if (const auto tileInfo = output->tileInfo()) {
++        // The transform above is relative to one tile. Move the point to the
++        // tile's position inside the complete oriented tiled output.
++        const QSize fullDeviceSize(tileInfo->tileSizeInPixels.width() * tileInfo->completeSizeInTiles.width(),
++                                   tileInfo->tileSizeInPixels.height() * tileInfo->completeSizeInTiles.height());
++        const Rect tileDeviceRect(tileInfo->tileLocation.x() * tileInfo->tileSizeInPixels.width(),
++                                  tileInfo->tileLocation.y() * tileInfo->tileSizeInPixels.height(),
++                                  tileInfo->tileSizeInPixels.width(),
++                                  tileInfo->tileSizeInPixels.height());
++        pos += QPointF(output->transform().map(tileDeviceRect, fullDeviceSize).topLeft());
++    }
+     pos -= output->deviceOffset();
+     pos = pos / output->scale();
+ 
+-- 
+2.56.0
+

@@ -1,0 +1,1076 @@
+From a4ccc0ec209a76cee2ea693338a0b74528eed7ef Mon Sep 17 00:00:00 2001
+From: Xaver Hugl <xaver.hugl@kde.org>
+Date: Wed, 26 Nov 2025 20:35:58 +0100
+Subject: [PATCH 02/12] improve support for tiled displays
+
+Tiled displays are made of multiple parts, with each connector representing only
+part of the actual physical display. To support them better, this commit makes
+- the backend provide information about each tile
+- Workspace create only one single logical output for the physical display
+- the Compositor adjust the scene views to the geometry of each BackendOutput
+
+There are still two missing pieces however:
+- presentation between the tiles is not atomic, so there can be a sort of
+  tearing effect between them
+- the additional tiles aren't filtered out in kscreen, so the user still sees
+  them in the display settings, which is confusing
+
+CCBUG: 427545
+---
+ autotests/integration/kwin_wayland_test.cpp  |   1 +
+ autotests/integration/kwin_wayland_test.h    |   2 +
+ autotests/integration/outputchanges_test.cpp | 358 +++++++++++++++++++
+ src/backends/drm/drm_connector.cpp           |   6 +
+ src/backends/drm/drm_output.cpp              |   2 +
+ src/backends/virtual/virtual_output.h        |   2 +-
+ src/compositor.cpp                           |  41 ++-
+ src/core/backendoutput.h                     |   1 +
+ src/core/output.cpp                          |   8 +-
+ src/core/output.h                            |   5 +-
+ src/core/renderviewport.cpp                  |   9 +-
+ src/outputconfigurationstore.cpp             |  49 ++-
+ src/outputconfigurationstore.h               |   6 +-
+ src/scene/itemrenderer_opengl.cpp            |   2 +-
+ src/wayland/outputmanagement_v2.cpp          |   9 +
+ src/workspace.cpp                            | 101 +++++-
+ src/workspace.h                              |   4 +
+ 17 files changed, 561 insertions(+), 45 deletions(-)
+
+diff --git a/autotests/integration/kwin_wayland_test.cpp b/autotests/integration/kwin_wayland_test.cpp
+index edf21973af..28236704ec 100644
+--- a/autotests/integration/kwin_wayland_test.cpp
++++ b/autotests/integration/kwin_wayland_test.cpp
+@@ -319,6 +319,7 @@ void Test::setOutputConfig(const QList<OutputInfo> &infos)
+             .edidIdentifierOverride = info.edidIdentifierOverride,
+             .connectorName = info.connectorName,
+             .mstPath = info.mstPath,
++            .tileInfo = info.tileInfo,
+         };
+     });
+     static_cast<VirtualBackend *>(kwinApp()->outputBackend())->setVirtualOutputs(converted);
+diff --git a/autotests/integration/kwin_wayland_test.h b/autotests/integration/kwin_wayland_test.h
+index 23ffda57fb..7ed430db29 100644
+--- a/autotests/integration/kwin_wayland_test.h
++++ b/autotests/integration/kwin_wayland_test.h
+@@ -9,6 +9,7 @@
+ #ifndef KWIN_WAYLAND_TEST_H
+ #define KWIN_WAYLAND_TEST_H
+ 
++#include "core/backendoutput.h"
+ #include "core/inputdevice.h"
+ #include "main.h"
+ #include "window.h"
+@@ -1605,6 +1606,7 @@ struct OutputInfo
+     std::optional<QByteArray> edidIdentifierOverride;
+     std::optional<QString> connectorName;
+     std::optional<QByteArray> mstPath;
++    std::optional<BackendOutput::TileInfo> tileInfo;
+ };
+ void setOutputConfig(const QList<Rect> &geometries);
+ void setOutputConfig(const QList<OutputInfo> &infos);
+diff --git a/autotests/integration/outputchanges_test.cpp b/autotests/integration/outputchanges_test.cpp
+index 3a3410b43f..7f6d65b68f 100644
+--- a/autotests/integration/outputchanges_test.cpp
++++ b/autotests/integration/outputchanges_test.cpp
+@@ -7,9 +7,12 @@
+ #include "kwin_wayland_test.h"
+ 
+ #include "backends/virtual/virtual_backend.h"
++#include "backends/virtual/virtual_egl_backend.h"
++#include "backends/virtual/virtual_output.h"
+ #include "core/output.h"
+ #include "core/outputbackend.h"
+ #include "core/outputconfiguration.h"
++#include "effect/effecthandler.h"
+ #include "outputconfigurationstore.h"
+ #include "pointer_input.h"
+ #include "tiles/tilemanager.h"
+@@ -146,6 +149,12 @@ private Q_SLOTS:
+ 
+     void testMirroring_data();
+     void testMirroring();
++    void testMirrorNormalDisplay_data();
++    void testMirrorNormalDisplay();
++    void testTiledDisplay();
++    void testMirrorTiledDisplay();
++    void testTiledDisplayMirrors_data();
++    void testTiledDisplayMirrors();
+ 
+     void testAutoBrightness();
+     void testPerOutputDesktopsOutputToggle();
+@@ -154,6 +163,13 @@ private Q_SLOTS:
+ 
+ void OutputChangesTest::initTestCase()
+ {
++    if (!Test::renderNodeAvailable()) {
++        QSKIP("no render node available");
++        return;
++    }
++
++    qputenv("KWIN_COMPOSE", QByteArrayLiteral("O2"));
++
+     qRegisterMetaType<Window *>();
+ 
+     QVERIFY(waylandServer()->init(qAppName()));
+@@ -168,6 +184,10 @@ void OutputChangesTest::initTestCase()
+     QCOMPARE(outputs.count(), 2);
+     QCOMPARE(outputs[0]->geometry(), Rect(0, 0, 1280, 1024));
+     QCOMPARE(outputs[1]->geometry(), Rect(1280, 0, 1280, 1024));
++
++    // make sure open/close effects don't get in the way
++    // of image comparisons
++    effects->unloadAllEffects();
+ }
+ 
+ void OutputChangesTest::init()
+@@ -2345,6 +2365,82 @@ void OutputChangesTest::testMirroring()
+     input()->removeInputDevice(&lidSwitch);
+ }
+ 
++void OutputChangesTest::testMirrorNormalDisplay_data()
++{
++    QTest::addColumn<QSize>("dstSize");
++    QTest::addColumn<QSize>("sourceSize");
++    QTest::addColumn<QPoint>("windowPosition");
++    QTest::addColumn<QPoint>("mirrorOffset");
++
++    QTest::addRow("narrow") << QSize(400, 200) << QSize(200, 200) << QPoint(50, 50) << QPoint(100, 0);
++    QTest::addRow("same") << QSize(400, 200) << QSize(400, 200) << QPoint(150, 50) << QPoint(0, 0);
++    QTest::addRow("wide") << QSize(400, 200) << QSize(400, 100) << QPoint(100, 50) << QPoint(0, 50);
++}
++
++void OutputChangesTest::testMirrorNormalDisplay()
++{
++    QFETCH(QSize, dstSize);
++    QFETCH(QSize, sourceSize);
++    QFETCH(QPoint, windowPosition);
++    QFETCH(QPoint, mirrorOffset);
++
++    Test::setOutputConfig({
++        Test::OutputInfo{
++            .geometry = Rect(QPoint(), sourceSize),
++            .connectorName = "src",
++        },
++        Test::OutputInfo{
++            .geometry = Rect(QPoint(), dstSize),
++            .connectorName = "dst",
++        },
++    });
++
++    const auto backendOutputs = kwinApp()->outputBackend()->outputs();
++
++    {
++        OutputConfiguration cfg;
++        cfg.changeSet(backendOutputs[1])->replicationSource = backendOutputs[0]->uuid();
++        QCOMPARE(workspace()->applyOutputConfiguration(cfg), OutputConfigurationError::None);
++    }
++    const auto logicalOutputs = workspace()->outputs();
++    QCOMPARE(logicalOutputs.size(), 1);
++    QCOMPARE(logicalOutputs[0]->backendOutput(), backendOutputs[0]);
++
++    Cursors::self()->hideCursor();
++
++    Test::XdgToplevelWindow window;
++    QVERIFY(window.show(QSize(100, 50), Qt::white));
++    window.m_window->move(windowPosition);
++    QVERIFY(window.presentWait());
++
++    VirtualEglLayer *mirrorLayer = static_cast<VirtualEglLayer *>(static_cast<VirtualOutput *>(backendOutputs[1])->outputLayer());
++    const QImage mirror = mirrorLayer->texture()->toImage();
++    const Rect geom = window.m_window->frameGeometry().rounded();
++
++    const auto white = qRgb(255, 255, 255);
++    const auto black = qRgb(0, 0, 0);
++
++    const auto topLeftInside = geom.topLeft() + mirrorOffset;
++    QCOMPARE(mirror.pixel(topLeftInside - QPoint(0, 0)), white);
++    QCOMPARE(mirror.pixel(topLeftInside - QPoint(1, 0)), black);
++    QCOMPARE(mirror.pixel(topLeftInside - QPoint(0, 1)), black);
++
++    const auto bottomLeftInside = geom.bottomLeft() - QPoint(0, 1) + mirrorOffset;
++    QCOMPARE(mirror.pixel(bottomLeftInside - QPoint(0, 0)), white);
++    QCOMPARE(mirror.pixel(bottomLeftInside - QPoint(1, 0)), black);
++    QCOMPARE(mirror.pixel(bottomLeftInside + QPoint(0, 1)), black);
++
++    const auto topRightInside = geom.topRight() - QPoint(1, 0) + mirrorOffset;
++    QCOMPARE(mirror.pixel(topRightInside - QPoint(0, 0)), white);
++    QCOMPARE(mirror.pixel(topRightInside + QPoint(1, 0)), black);
++    QCOMPARE(mirror.pixel(topRightInside - QPoint(0, 1)), black);
++
++    const auto bottomRightInside = geom.bottomRight() - QPoint(1, 1) + mirrorOffset;
++    QCOMPARE(mirror.pixel(bottomRightInside - QPoint(0, 0)), white);
++    QCOMPARE(mirror.pixel(bottomRightInside + QPoint(1, 0)), black);
++    QCOMPARE(mirror.pixel(bottomRightInside + QPoint(0, 1)), black);
++}
++
+ #define COMPARE_RANGE(expression, value, uncertainty) \
+     QCOMPARE_GE(expression, value - uncertainty);     \
+     QCOMPARE_LE(expression, value + uncertainty);
+@@ -2492,6 +2588,268 @@ void OutputChangesTest::testTemporaryDpmsHotplug()
+     QCOMPARE(workspace()->dpmsState(), Workspace::DpmsState::Off);
+ }
+ 
++void OutputChangesTest::testTiledDisplay()
++{
++    Test::setOutputConfig({
++        Test::OutputInfo{
++            .geometry = Rect(0, 0, 200, 100),
++            .internal = false,
++            .tileInfo = BackendOutput::TileInfo{
++                .groupId = 1,
++                .completeSizeInTiles = QSize(2, 1),
++                .tileLocation = QPoint(1, 0),
++                .tileSizeInPixels = QSize(200, 100),
++                .completeSizeInPixels = QSize(400, 100),
++            },
++        },
++        Test::OutputInfo{
++            .geometry = Rect(0, 0, 200, 100),
++            .internal = false,
++            .tileInfo = BackendOutput::TileInfo{
++                .groupId = 1,
++                .completeSizeInTiles = QSize(2, 1),
++                .tileLocation = QPoint(0, 0),
++                .tileSizeInPixels = QSize(200, 100),
++                .completeSizeInPixels = QSize(400, 100),
++            },
++        },
++    });
++
++    const auto backendOutputs = kwinApp()->outputBackend()->outputs();
++    QCOMPARE(backendOutputs.size(), 2);
++    QVERIFY(backendOutputs[0]->tileInfo().has_value());
++    QCOMPARE(backendOutputs[0]->tileInfo()->tileLocation, QPoint(1, 0));
++    QVERIFY(backendOutputs[1]->tileInfo().has_value());
++    QCOMPARE(backendOutputs[1]->tileInfo()->tileLocation, QPoint(0, 0));
++
++    const auto logicalOutputs = workspace()->outputs();
++    QCOMPARE(logicalOutputs.size(), 1);
++    QCOMPARE(logicalOutputs[0]->backendOutput(), backendOutputs[1]);
++
++    QCOMPARE(logicalOutputs[0]->geometry(), Rect(QPoint(), QSize(400, 100)));
++    QCOMPARE(logicalOutputs[0]->modeSize(), QSize(400, 100));
++
++    VirtualEglLayer *rightLayer = static_cast<VirtualEglLayer *>(static_cast<VirtualOutput *>(backendOutputs[0])->outputLayer());
++    VirtualEglLayer *leftLayer = static_cast<VirtualEglLayer *>(static_cast<VirtualOutput *>(backendOutputs[1])->outputLayer());
++
++    Cursors::self()->hideCursor();
++
++    Test::XdgToplevelWindow window;
++    QVERIFY(window.show(QSize(100, 50), Qt::white));
++    window.m_window->move(QPoint(150, 25));
++    QVERIFY(window.presentWait());
++
++    const QImage left = leftLayer->texture()->toImage();
++    const QImage right = rightLayer->texture()->toImage();
++    const Rect geom = window.m_window->frameGeometry().rounded();
++
++    const auto white = qRgb(255, 255, 255);
++    const auto black = qRgb(0, 0, 0);
++
++    const auto topLeftInside = geom.topLeft();
++    QCOMPARE(left.pixel(topLeftInside - QPoint(0, 0)), white);
++    QCOMPARE(left.pixel(topLeftInside - QPoint(1, 0)), black);
++    QCOMPARE(left.pixel(topLeftInside - QPoint(0, 1)), black);
++
++    const auto bottomLeftInside = geom.bottomLeft() - QPoint(0, 1);
++    QCOMPARE(left.pixel(bottomLeftInside - QPoint(0, 0)), white);
++    QCOMPARE(left.pixel(bottomLeftInside - QPoint(1, 0)), black);
++    QCOMPARE(left.pixel(bottomLeftInside + QPoint(0, 1)), black);
++
++    const auto topRightInside = geom.topRight() - QPoint(200, 0) - QPoint(1, 0);
++    QCOMPARE(right.pixel(topRightInside - QPoint(0, 0)), white);
++    QCOMPARE(right.pixel(topRightInside + QPoint(1, 0)), black);
++    QCOMPARE(right.pixel(topRightInside - QPoint(0, 1)), black);
++
++    const auto bottomRightInside = geom.bottomRight() - QPoint(200, 0) - QPoint(1, 1);
++    QCOMPARE(right.pixel(bottomRightInside - QPoint(0, 0)), white);
++    QCOMPARE(right.pixel(bottomRightInside + QPoint(1, 0)), black);
++    QCOMPARE(right.pixel(bottomRightInside + QPoint(0, 1)), black);
++}
++
++void OutputChangesTest::testMirrorTiledDisplay()
++{
++    Test::setOutputConfig({
++        Test::OutputInfo{
++            .geometry = Rect(0, 0, 200, 100),
++            .internal = false,
++            .tileInfo = BackendOutput::TileInfo{
++                .groupId = 1,
++                .completeSizeInTiles = QSize(2, 1),
++                .tileLocation = QPoint(1, 0),
++                .tileSizeInPixels = QSize(200, 100),
++                .completeSizeInPixels = QSize(400, 100),
++            },
++        },
++        Test::OutputInfo{
++            .geometry = Rect(0, 0, 200, 100),
++            .internal = false,
++            .tileInfo = BackendOutput::TileInfo{
++                .groupId = 1,
++                .completeSizeInTiles = QSize(2, 1),
++                .tileLocation = QPoint(0, 0),
++                .tileSizeInPixels = QSize(200, 100),
++                .completeSizeInPixels = QSize(400, 100),
++            },
++        },
++        Test::OutputInfo{
++            .geometry = Rect(0, 0, 400, 200),
++        },
++    });
++
++    const auto backendOutputs = kwinApp()->outputBackend()->outputs();
++    QCOMPARE(backendOutputs.size(), 3);
++    QVERIFY(backendOutputs[0]->tileInfo().has_value());
++    QCOMPARE(backendOutputs[0]->tileInfo()->tileLocation, QPoint(1, 0));
++    QVERIFY(backendOutputs[1]->tileInfo().has_value());
++    QCOMPARE(backendOutputs[1]->tileInfo()->tileLocation, QPoint(0, 0));
++    QVERIFY(!backendOutputs[2]->tileInfo().has_value());
++
++    {
++        OutputConfiguration cfg;
++        cfg.changeSet(backendOutputs[2])->replicationSource = backendOutputs[1]->uuid();
++        QCOMPARE(workspace()->applyOutputConfiguration(cfg), OutputConfigurationError::None);
++    }
++    const auto logicalOutputs = workspace()->outputs();
++    QCOMPARE(logicalOutputs.size(), 1);
++    QCOMPARE(logicalOutputs[0]->backendOutput(), backendOutputs[1]);
++
++    VirtualEglLayer *mirrorLayer = static_cast<VirtualEglLayer *>(static_cast<VirtualOutput *>(backendOutputs[2])->outputLayer());
++
++    Cursors::self()->hideCursor();
++
++    Test::XdgToplevelWindow window;
++    QVERIFY(window.show(QSize(100, 50), Qt::white));
++    window.m_window->move(QPoint(150, 25));
++    QVERIFY(window.presentWait());
++
++    const QImage mirror = mirrorLayer->texture()->toImage();
++    const Rect geom = window.m_window->frameGeometry().rounded();
++
++    const auto white = qRgb(255, 255, 255);
++    const auto black = qRgb(0, 0, 0);
++
++    const QPoint offset(0, 50);
++    const auto topLeftInside = geom.topLeft() + offset;
++    QCOMPARE(mirror.pixel(topLeftInside - QPoint(0, 0)), white);
++    QCOMPARE(mirror.pixel(topLeftInside - QPoint(1, 0)), black);
++    QCOMPARE(mirror.pixel(topLeftInside - QPoint(0, 1)), black);
++
++    const auto bottomLeftInside = geom.bottomLeft() - QPoint(0, 1) + offset;
++    QCOMPARE(mirror.pixel(bottomLeftInside - QPoint(0, 0)), white);
++    QCOMPARE(mirror.pixel(bottomLeftInside - QPoint(1, 0)), black);
++    QCOMPARE(mirror.pixel(bottomLeftInside + QPoint(0, 1)), black);
++
++    const auto topRightInside = geom.topRight() - QPoint(1, 0) + offset;
++    QCOMPARE(mirror.pixel(topRightInside - QPoint(0, 0)), white);
++    QCOMPARE(mirror.pixel(topRightInside + QPoint(1, 0)), black);
++    QCOMPARE(mirror.pixel(topRightInside - QPoint(0, 1)), black);
++
++    const auto bottomRightInside = geom.bottomRight() - QPoint(1, 1) + offset;
++    QCOMPARE(mirror.pixel(bottomRightInside - QPoint(0, 0)), white);
++    QCOMPARE(mirror.pixel(bottomRightInside + QPoint(1, 0)), black);
++    QCOMPARE(mirror.pixel(bottomRightInside + QPoint(0, 1)), black);
++}
++
++void OutputChangesTest::testTiledDisplayMirrors_data()
++{
++    QTest::addColumn<QSize>("tileSize");
++    QTest::addColumn<QSize>("sourceSize");
++    QTest::addColumn<QPoint>("windowPosition");
++    QTest::addColumn<QPoint>("mirrorOffset");
++
++    QTest::addRow("narrow") << QSize(200, 200) << QSize(200, 200) << QPoint(50, 50) << QPoint(100, 0);
++    QTest::addRow("same") << QSize(200, 200) << QSize(400, 200) << QPoint(150, 50) << QPoint(0, 0);
++    QTest::addRow("wide") << QSize(200, 200) << QSize(400, 100) << QPoint(150, 25) << QPoint(0, 50);
++}
++
++void OutputChangesTest::testTiledDisplayMirrors()
++{
++    QFETCH(QSize, tileSize);
++    QFETCH(QSize, sourceSize);
++    QFETCH(QPoint, windowPosition);
++    QFETCH(QPoint, mirrorOffset);
++
++    Test::setOutputConfig({
++        Test::OutputInfo{
++            .geometry = Rect(QPoint(), tileSize),
++            .internal = false,
++            .connectorName = "tile right",
++            .tileInfo = BackendOutput::TileInfo{
++                .groupId = 1,
++                .completeSizeInTiles = QSize(2, 1),
++                .tileLocation = QPoint(1, 0),
++                .tileSizeInPixels = tileSize,
++                .completeSizeInPixels = QSize(tileSize.width() * 2, tileSize.height()),
++            },
++        },
++        Test::OutputInfo{
++            .geometry = Rect(QPoint(), tileSize),
++            .internal = false,
++            .connectorName = "tile left",
++            .tileInfo = BackendOutput::TileInfo{
++                .groupId = 1,
++                .completeSizeInTiles = QSize(2, 1),
++                .tileLocation = QPoint(0, 0),
++                .tileSizeInPixels = tileSize,
++                .completeSizeInPixels = QSize(tileSize.width() * 2, tileSize.height()),
++            },
++        },
++        Test::OutputInfo{
++            .geometry = Rect(QPoint(), sourceSize),
++            .connectorName = "mirror",
++        },
++    });
++
++    const auto backendOutputs = kwinApp()->outputBackend()->outputs();
++    {
++        OutputConfiguration cfg;
++        cfg.changeSet(backendOutputs[1])->replicationSource = backendOutputs[2]->uuid();
++        QCOMPARE(workspace()->applyOutputConfiguration(cfg), OutputConfigurationError::None);
++    }
++    const auto logicalOutputs = workspace()->outputs();
++    QCOMPARE(logicalOutputs.size(), 1);
++    QCOMPARE(logicalOutputs[0]->backendOutput(), backendOutputs[2]);
++
++    VirtualEglLayer *rightLayer = static_cast<VirtualEglLayer *>(static_cast<VirtualOutput *>(backendOutputs[0])->outputLayer());
++    VirtualEglLayer *leftLayer = static_cast<VirtualEglLayer *>(static_cast<VirtualOutput *>(backendOutputs[1])->outputLayer());
++
++    Cursors::self()->hideCursor();
++
++    Test::XdgToplevelWindow window;
++    QVERIFY(window.show(QSize(100, 50), Qt::white));
++    window.m_window->move(windowPosition);
++    QVERIFY(window.presentWait());
++
++    const QImage left = leftLayer->texture()->toImage();
++    const QImage right = rightLayer->texture()->toImage();
++    const Rect geom = window.m_window->frameGeometry().rounded();
++
++    const auto white = qRgb(255, 255, 255);
++    const auto black = qRgb(0, 0, 0);
++
++    const auto topLeftInside = geom.topLeft() + mirrorOffset;
++    QCOMPARE(left.pixel(topLeftInside - QPoint(0, 0)), white);
++    QCOMPARE(left.pixel(topLeftInside - QPoint(1, 0)), black);
++    QCOMPARE(left.pixel(topLeftInside - QPoint(0, 1)), black);
++
++    const auto bottomLeftInside = geom.bottomLeft() - QPoint(0, 1) + mirrorOffset;
++    QCOMPARE(left.pixel(bottomLeftInside - QPoint(0, 0)), white);
++    QCOMPARE(left.pixel(bottomLeftInside - QPoint(1, 0)), black);
++    QCOMPARE(left.pixel(bottomLeftInside + QPoint(0, 1)), black);
++
++    const QPoint tileOffset(tileSize.width(), 0);
++    const auto topRightInside = geom.topRight() - tileOffset - QPoint(1, 0) + mirrorOffset;
++    QCOMPARE(right.pixel(topRightInside - QPoint(0, 0)), white);
++    QCOMPARE(right.pixel(topRightInside + QPoint(1, 0)), black);
++    QCOMPARE(right.pixel(topRightInside - QPoint(0, 1)), black);
++
++    const auto bottomRightInside = geom.bottomRight() - tileOffset - QPoint(1, 1) + mirrorOffset;
++    QCOMPARE(right.pixel(bottomRightInside - QPoint(0, 0)), white);
++    QCOMPARE(right.pixel(bottomRightInside + QPoint(1, 0)), black);
++    QCOMPARE(right.pixel(bottomRightInside + QPoint(0, 1)), black);
++}
++
+ } // namespace KWin
+ 
+ WAYLANDTEST_MAIN(KWin::OutputChangesTest)
+diff --git a/src/backends/drm/drm_connector.cpp b/src/backends/drm/drm_connector.cpp
+index 4c724e9a9c..21acbd5025 100644
+--- a/src/backends/drm/drm_connector.cpp
++++ b/src/backends/drm/drm_connector.cpp
+@@ -385,7 +385,13 @@ bool DrmConnector::updateProperties()
+                 .completeSizeInTiles = QSize(numTilesX, numTilesY),
+                 .tileLocation = QPoint(tileLocX, tileLocY),
+                 .tileSizeInPixels = QSize(tileWidth, tileHeight),
++                .completeSizeInPixels = QSize(numTilesX * tileWidth, numTilesY * tileHeight),
+             };
++            // filter out all non-native modes, to avoid weird situations
++            erase_if(m_modes, [this](const auto &mode) {
++                return mode->size() != m_tileInfo->tileSizeInPixels;
++            });
++            qWarning() << "Connector" << connectorName() << "has tile info" << groupId << m_tileInfo->completeSizeInTiles << m_tileInfo->tileLocation << m_tileInfo->tileSizeInPixels;
+         } else {
+             qCWarning(KWIN_DRM, "Failed to parse the TILE blob!");
+             m_tileInfo.reset();
+diff --git a/src/backends/drm/drm_output.cpp b/src/backends/drm/drm_output.cpp
+index 81261cd5ed..da390d5e1d 100644
+--- a/src/backends/drm/drm_output.cpp
++++ b/src/backends/drm/drm_output.cpp
+@@ -74,6 +74,7 @@ DrmOutput::DrmOutput(const std::shared_ptr<DrmConnector> &conn, DrmPipeline *pip
+             .max = m_gpu->atomicModeSetting() ? uint32_t(m_connector->maxBpc.maxValue()) : 8,
+         },
+         .minVrrRefreshRateHz = edid->minVrrRefreshRateHz(),
++        .tileInfo = m_connector->tileInfo(),
+     });
+     updateConnectorProperties();
+ }
+@@ -280,6 +281,7 @@ void DrmOutput::updateInformation()
+         .min = m_gpu->atomicModeSetting() ? uint32_t(m_connector->maxBpc.minValue()) : 8,
+         .max = m_gpu->atomicModeSetting() ? uint32_t(m_connector->maxBpc.maxValue()) : 8,
+     };
++    nextInfo.tileInfo = m_connector->tileInfo();
+     setInformation(nextInfo);
+ }
+ 
+diff --git a/src/backends/virtual/virtual_output.h b/src/backends/virtual/virtual_output.h
+index f8c4d867dc..d4fa62543d 100644
+--- a/src/backends/virtual/virtual_output.h
++++ b/src/backends/virtual/virtual_output.h
+@@ -19,7 +19,7 @@ class VsyncSource;
+ class VirtualBackend;
+ class OutputFrame;
+ 
+-class VirtualOutput : public BackendOutput
++class KWIN_EXPORT VirtualOutput : public BackendOutput
+ {
+     Q_OBJECT
+ 
+diff --git a/src/compositor.cpp b/src/compositor.cpp
+index 658d550818..418599f1b9 100644
+--- a/src/compositor.cpp
++++ b/src/compositor.cpp
+@@ -444,21 +444,19 @@ static bool isTearingRequested(const Item *item)
+     });
+ }
+ 
+-static Rect mapGlobalLogicalToOutputDeviceCoordinates(const RectF &logicalGeometry, LogicalOutput *logicalOutput, BackendOutput *backendOutput)
++static Rect mapGlobalLogicalToOutputDeviceCoordinates(SceneView *primaryView, const RectF &logicalGeometry, LogicalOutput *logicalOutput, BackendOutput *backendOutput)
+ {
+     const Rect localDevice = logicalGeometry.scaled(backendOutput->scale()).rounded();
+-    const QPoint scaledOutputPos = (logicalOutput->geometryF().topLeft() * backendOutput->scale()).toPoint();
++    const QPoint scaledOutputPos = (primaryView->viewport().topLeft() * backendOutput->scale()).toPoint();
+     return backendOutput->transform().map(localDevice.translated(backendOutput->deviceOffset() - scaledOutputPos), backendOutput->pixelSize());
+ }
+ 
+-static Rect mapItemToOutputDeviceCoordinates(Item *item, RenderView *view, LogicalOutput *logicalOutput, BackendOutput *backendOutput)
++static Rect mapItemToOutputDeviceCoordinates(Item *item, SceneView *primaryView, LogicalOutput *logicalOutput, BackendOutput *backendOutput)
+ {
+-    const Rect scaledItemRect = item->mapToView(item->rect(), view).scaled(view->scale()).rounded();
+-    const QPoint scaledOutputPos = (logicalOutput->geometryF().topLeft() * view->scale()).toPoint();
+-    return backendOutput->transform().map(scaledItemRect.translated(backendOutput->deviceOffset() - scaledOutputPos), backendOutput->pixelSize());
++    return mapGlobalLogicalToOutputDeviceCoordinates(primaryView, item->mapToView(item->rect(), primaryView), logicalOutput, backendOutput);
+ }
+ 
+-static bool prepareDirectScanout(RenderView *view, LogicalOutput *logicalOutput, BackendOutput *backendOutput, const std::shared_ptr<OutputFrame> &frame)
++static bool prepareDirectScanout(SceneView *primaryView, RenderView *view, LogicalOutput *logicalOutput, BackendOutput *backendOutput, const std::shared_ptr<OutputFrame> &frame)
+ {
+     if (!view->isVisible() || !view->layer()->scanoutDevice()) {
+         return false;
+@@ -489,11 +487,10 @@ static bool prepareDirectScanout(RenderView *view, LogicalOutput *logicalOutput,
+         //   re-allocate for an integrated GPU)
+         return false;
+     }
+-
+     const auto info = FormatInfo::get(attrs->format);
+     const auto bufferType = info && info->floatingPoint ? ColorPipeline::InputType::FloatingPoint : ColorPipeline::InputType::FixedPoint;
+ 
+-    layer->setTargetRect(mapItemToOutputDeviceCoordinates(candidate, view, logicalOutput, backendOutput));
++    layer->setTargetRect(mapItemToOutputDeviceCoordinates(candidate, primaryView, logicalOutput, backendOutput));
+     layer->setEnabled(true);
+     layer->setSourceRect(candidate->bufferSourceBox());
+     layer->setBufferTransform(candidate->bufferTransform());
+@@ -511,12 +508,12 @@ static bool prepareDirectScanout(RenderView *view, LogicalOutput *logicalOutput,
+     return true;
+ }
+ 
+-static bool prepareRendering(RenderView *view, LogicalOutput *logicalOutput, BackendOutput *backendOutput, uint32_t requiredAlphaBits)
++static bool prepareRendering(SceneView *primaryView, RenderView *view, LogicalOutput *logicalOutput, BackendOutput *backendOutput, uint32_t requiredAlphaBits)
+ {
+     if (!view->isVisible()) {
+         return false;
+     }
+-    auto nativeRect = mapGlobalLogicalToOutputDeviceCoordinates(view->viewport(), logicalOutput, backendOutput);
++    auto nativeRect = mapGlobalLogicalToOutputDeviceCoordinates(primaryView, view->viewport(), logicalOutput, backendOutput);
+     // we need to render black bars for mirroring,
+     // so add the relevant area to the source and target rect
+     const QSize renderOffset = backendOutput->transform().map(QSize(view->renderOffset().x(), view->renderOffset().y()));
+@@ -707,7 +704,7 @@ std::pair<QList<Compositor::LayerData>, std::expected<void, OutputError>> Compos
+                 timer->setInterval(0);
+ 
+                 connect(layer, &OutputLayer::repaintScheduled, timer.get(), qOverload<>(&QTimer::start));
+-                connect(timer.get(), &QTimer::timeout, view.get(), [logicalOutput, backendOutput, cursorView = view.get()]() {
++                connect(timer.get(), &QTimer::timeout, view.get(), [logicalOutput, backendOutput, sceneView, cursorView = view.get()]() {
+                     // this just deals with moving the plane asynchronously, for improved latency.
+                     // enabling and disabling the cursor image still happen in composite()
+                     const auto outputLayer = cursorView->layer();
+@@ -726,10 +723,10 @@ std::pair<QList<Compositor::LayerData>, std::expected<void, OutputError>> Compos
+                         }).value_or(30);
+                         maxVrrCursorDelay = std::chrono::nanoseconds(1'000'000'000) / std::max(effectiveMinRate, 30u);
+                     }
+-                    outputLayer->setTargetRect(mapGlobalLogicalToOutputDeviceCoordinates(cursorView->viewport(), logicalOutput, backendOutput));
++                    outputLayer->setTargetRect(mapGlobalLogicalToOutputDeviceCoordinates(sceneView, cursorView->viewport(), logicalOutput, backendOutput));
+                     outputLayer->setEnabled(true);
+                     if (cursorView->needsRepaint()) {
+-                        if (!prepareRendering(cursorView, logicalOutput, backendOutput, 8)) {
++                        if (!prepareRendering(sceneView, cursorView, logicalOutput, backendOutput, 8)) {
+                             return;
+                         }
+                         if (!renderLayer(cursorView, logicalOutput, backendOutput, nullptr, cursorView->collectDamage())) {
+@@ -799,7 +796,7 @@ std::pair<QList<Compositor::LayerData>, std::expected<void, OutputError>> Compos
+ 
+     // import buffers and prepare rendering
+     for (auto &layer : layers) {
+-        if (layer.directScanout && !prepareDirectScanout(layer.view, logicalOutput, backendOutput, frame)) {
++        if (layer.directScanout && !prepareDirectScanout(sceneView, layer.view, logicalOutput, backendOutput, frame)) {
+             return std::make_pair(layers, std::unexpected(OutputError{
+                                               .code = OutputErrorCode::Other,
+                                               .message = QStringLiteral("preparing direct scanout failed"),
+@@ -807,7 +804,7 @@ std::pair<QList<Compositor::LayerData>, std::expected<void, OutputError>> Compos
+         }
+     }
+     for (auto &layer : layers) {
+-        if (!layer.directScanout && !prepareRendering(layer.view, logicalOutput, backendOutput, layer.requiredAlphaBits)) {
++        if (!layer.directScanout && !prepareRendering(sceneView, layer.view, logicalOutput, backendOutput, layer.requiredAlphaBits)) {
+             return std::make_pair(layers, std::unexpected(OutputError{
+                                               .code = OutputErrorCode::Other,
+                                               .message = QStringLiteral("preparing rendering failed"),
+@@ -1044,7 +1041,7 @@ void Compositor::composite(RenderLoop *renderLoop)
+ 
+     // the layers have to stay valid until after postPaint, so this needs to happen after it
+     if (!result) {
+-        qCWarning(KWIN_CORE, "Failed to find a working output layer configuration: %s", qPrintable(result.error().message));
++        qCWarning(KWIN_CORE, "Failed to find a working output layer configuration for %s: %s", qPrintable(output->name()), qPrintable(result.error().message));
+         qCWarning(KWIN_CORE, "Enabled layers:");
+         for (const auto &layer : layers) {
+             if (!layer.view->layer()->isEnabled()) {
+@@ -1118,7 +1115,15 @@ void Compositor::assignOutputLayers(LogicalOutput *logicalOutput, BackendOutput
+         sceneView->setRenderOffset(backendOutput->deviceOffset());
+         const auto updateViewport = [view = sceneView.get(), logicalOutput, backendOutput]() {
+             // this matches how the renderer snaps elements to the pixel grid
+-            const Rect scaled = logicalOutput->geometryF().scaled(backendOutput->scale()).rounded();
++            Rect scaled = logicalOutput->geometryF().scaled(backendOutput->scale()).rounded();
++            if (const auto tileInfo = backendOutput->tileInfo(); tileInfo && workspace()->primaryTileGroupOutput(tileInfo->groupId)) {
++                const int32_t x = std::round(scaled.x() + scaled.width() * tileInfo->tileLocation.x() / double(tileInfo->completeSizeInTiles.width()));
++                const int32_t y = std::round(scaled.y() + scaled.height() * tileInfo->tileLocation.y() / double(tileInfo->completeSizeInTiles.height()));
++                const int32_t w = std::round(scaled.width() / double(tileInfo->completeSizeInTiles.width()));
++                const int32_t h = std::round(scaled.height() / double(tileInfo->completeSizeInTiles.height()));
++                qWarning() << "using tiled output info on" << backendOutput->name() << scaled << "->" << Rect(x, y, w, h);
++                scaled = Rect(x, y, w, h);
++            }
+             view->setViewport(scaled.scaled(1.0 / backendOutput->scale()));
+         };
+         updateViewport();
+diff --git a/src/core/backendoutput.h b/src/core/backendoutput.h
+index 57eca7f629..8532cfd1b0 100644
+--- a/src/core/backendoutput.h
++++ b/src/core/backendoutput.h
+@@ -370,6 +370,7 @@ public:
+         QSize completeSizeInTiles;
+         QPoint tileLocation;
+         QSize tileSizeInPixels;
++        QSize completeSizeInPixels;
+     };
+     const std::optional<TileInfo> &tileInfo() const;
+ 
+diff --git a/src/core/output.cpp b/src/core/output.cpp
+index 1eb91f9756..f4e2794aa5 100644
+--- a/src/core/output.cpp
++++ b/src/core/output.cpp
+@@ -460,8 +460,9 @@ Region OutputTransform::map(const Region &region, const QSize &bounds) const
+     return ret;
+ }
+ 
+-LogicalOutput::LogicalOutput(BackendOutput *backendOutput)
++LogicalOutput::LogicalOutput(BackendOutput *backendOutput, std::optional<int> tileGroupId)
+     : m_backendOutput(backendOutput)
++    , m_tileGroupId(tileGroupId)
+ {
+     QJSEngine::setObjectOwnership(this, QJSEngine::CppOwnership);
+     connect(backendOutput, &BackendOutput::blendingColorChanged, this, &LogicalOutput::blendingColorChanged);
+@@ -570,6 +571,11 @@ BackendOutput *LogicalOutput::backendOutput() const
+     return m_backendOutput;
+ }
+ 
++std::optional<int> LogicalOutput::tileGroupId() const
++{
++    return m_tileGroupId;
++}
++
+ QString LogicalOutput::name() const
+ {
+     return m_backendOutput->name();
+diff --git a/src/core/output.h b/src/core/output.h
+index 891ae98485..e1aa443123 100644
+--- a/src/core/output.h
++++ b/src/core/output.h
+@@ -323,7 +323,7 @@ class KWIN_EXPORT LogicalOutput : public QObject
+     Q_PROPERTY(QString serialNumber READ serialNumber CONSTANT)
+ 
+ public:
+-    explicit LogicalOutput(BackendOutput *backendOutput);
++    explicit LogicalOutput(BackendOutput *backendOutput, std::optional<int> tileGroupId = std::nullopt);
+     ~LogicalOutput() override;
+ 
+     void ref();
+@@ -464,6 +464,8 @@ public:
+      */
+     BackendOutput *backendOutput() const;
+ 
++    std::optional<int> tileGroupId() const;
++
+ Q_SIGNALS:
+     /*!
+      * This signal is emitted when the geometry of this output has changed.
+@@ -530,6 +532,7 @@ protected:
+     OutputTransform m_transform;
+     double m_scale = 1.0;
+     QString m_description;
++    std::optional<int> m_tileGroupId;
+ };
+ 
+ inline Rect LogicalOutput::rect() const
+diff --git a/src/core/renderviewport.cpp b/src/core/renderviewport.cpp
+index 64e9fc2ce6..3fc5e9c6f9 100644
+--- a/src/core/renderviewport.cpp
++++ b/src/core/renderviewport.cpp
+@@ -16,9 +16,12 @@ static QMatrix4x4 createProjectionMatrix(const RenderTarget &renderTarget, const
+ 
+     ret.scale(1, -1); // flip the y axis back
+     ret *= renderTarget.transform().toMatrix();
+-    // TODO change the "offset" to a device-local viewport rect?
+-    ret.scale((renderTarget.transformedSize().width() - 2 * renderOffset.x()) / double(renderTarget.transformedSize().width()),
+-              (renderTarget.transformedSize().height() - 2 * renderOffset.y()) / double(renderTarget.transformedSize().height()));
++    const auto targetSize = renderTarget.transformedSize();
++    const QSize scalingOffset = (targetSize - rect.size()) / 2;
++    const QPointF correction(2 * (renderOffset.x() - scalingOffset.width()),
++                             2 * (renderOffset.y() - scalingOffset.height()));
++    ret.translate(correction.x() / double(targetSize.width()), correction.y() / double(targetSize.height()));
++    ret.scale(rect.width() / double(targetSize.width()), rect.height() / double(targetSize.height()));
+     ret.scale(1, -1); // undo ortho() flipping the y axis
+ 
+     ret.ortho(rect);
+diff --git a/src/outputconfigurationstore.cpp b/src/outputconfigurationstore.cpp
+index bbe442b717..48ad72023c 100644
+--- a/src/outputconfigurationstore.cpp
++++ b/src/outputconfigurationstore.cpp
+@@ -82,12 +82,12 @@ std::optional<std::pair<OutputConfiguration, OutputConfigurationStore::ConfigTyp
+         const auto &[setup, outputStates] = *opt;
+         auto config = setupToConfig(setup, outputStates);
+         applyOrientationReading(config, relevantOutputs, orientation, isTabletMode);
+-        applyMirroring(config, relevantOutputs);
++        applyAdjustments(config, relevantOutputs);
+         return std::make_tuple(config, ConfigType::Preexisting);
+     }
+     auto config = generateConfig(relevantOutputs, isLidClosed);
+     applyOrientationReading(config, relevantOutputs, orientation, isTabletMode);
+-    applyMirroring(config, relevantOutputs);
++    applyAdjustments(config, relevantOutputs);
+     return std::make_tuple(config, ConfigType::Generated);
+ }
+ 
+@@ -135,7 +135,11 @@ static QSize calculatePixelSize(OutputChangeSet *change, BackendOutput *output)
+         return modeline.size();
+     }).value_or(output->modeSize());
+     const auto transform = change->transform.value_or(output->transform());
+-    return transform.map(modeSize);
++    if (BackendOutput *primary = workspace()->primaryTileGroupOutput(output)) {
++        return transform.map(primary->tileInfo()->completeSizeInPixels);
++    } else {
++        return transform.map(modeSize);
++    }
+ }
+ 
+ static double mirrorScale(QSize srcPixelSize, double srcScale, QSize dstPixelSize)
+@@ -153,18 +157,32 @@ static QPoint calculateRenderOffset(QSize srcPixelSize, double srcScale, QSize d
+     return QPoint(offset.width(), offset.height());
+ }
+ 
+-void OutputConfigurationStore::applyMirroring(OutputConfiguration &config, const QList<BackendOutput *> &outputs)
++void OutputConfigurationStore::applyAdjustments(OutputConfiguration &config, const QList<BackendOutput *> &outputs)
+ {
+     const auto enabledOutputs = outputs | std::views::filter([&config](BackendOutput *output) {
++        const auto &tileInfo = output->tileInfo();
++        if (tileInfo) {
++            // for tiled displays, the "primary" output overrides enablement of the other parts
++            BackendOutput *primary = workspace()->primaryTileGroupOutput(tileInfo->groupId);
++            if (primary) {
++                return config.changeSet(primary)->enabled.value_or(primary->isEnabled());
++            }
++        }
+         return config.changeSet(output)->enabled.value_or(output->isEnabled());
+     }) | std::ranges::to<QList>();
++
+     for (BackendOutput *output : enabledOutputs) {
+         auto cfg = config.changeSet(output);
+-        const auto srcIt = std::ranges::find_if(enabledOutputs, [&cfg, &config, output](BackendOutput *other) {
+-            if (output == other) {
++        BackendOutput *primary = workspace()->primaryTileGroupOutput(output);
++        if (!primary) {
++            primary = output;
++        }
++        auto primaryCfg = config.changeSet(primary);
++        const auto srcIt = std::ranges::find_if(enabledOutputs, [&primaryCfg, &config, primary](BackendOutput *other) {
++            if (primary == other) {
+                 return false;
+             }
+-            const QString source = cfg->replicationSource.value_or(output->replicationSource());
++            const QString source = primaryCfg->replicationSource.value_or(primary->replicationSource());
+             if (source.isEmpty()) {
+                 return false;
+             }
+@@ -173,7 +191,7 @@ void OutputConfigurationStore::applyMirroring(OutputConfiguration &config, const
+         });
+         if (srcIt == enabledOutputs.end()) {
+             // not mirroring anything
+-            cfg->scale = cfg->scaleSetting.value_or(output->scaleSetting());
++            cfg->scale = primaryCfg->scaleSetting.value_or(output->scaleSetting());
+             cfg->deviceOffset = QPoint();
+             continue;
+         }
+@@ -184,7 +202,16 @@ void OutputConfigurationStore::applyMirroring(OutputConfiguration &config, const
+         const double srcScale = config.changeSet(source)->scaleSetting.value_or(source->scaleSetting());
+         const QSize dstPixelSize = calculatePixelSize(cfg.get(), output);
+         cfg->scale = mirrorScale(srcPixelSize, srcScale, dstPixelSize);
+-        cfg->deviceOffset = calculateRenderOffset(srcPixelSize, srcScale, dstPixelSize, *cfg->scale);
++        const QPoint offset = calculateRenderOffset(srcPixelSize, srcScale, dstPixelSize, *cfg->scale);
++        if (primary != output) {
++            // this is a non-top-left tiled part
++            const auto tileInfo = output->tileInfo();
++            const int32_t tileX = std::round(srcPixelSize.width() * tileInfo->tileLocation.x() / double(tileInfo->completeSizeInTiles.width()));
++            const int32_t tileY = std::round(srcPixelSize.height() * tileInfo->tileLocation.y() / double(tileInfo->completeSizeInTiles.height()));
++            cfg->deviceOffset = QPoint(std::max(offset.x() - tileX, 0), std::max(offset.y() - tileY, 0));
++        } else {
++            cfg->deviceOffset = offset;
++        }
+     }
+ }
+ 
+@@ -775,8 +802,8 @@ OutputConfiguration OutputConfigurationStore::generateConfig(const QList<Backend
+         } else {
+             priority++;
+         }
+-        if (*changeset->enabled) {
+-            const auto modeSize = changeset->transform->map(modeline->size());
++        if (*changeset->enabled && !workspace()->isNonPrimaryTileOutput(output)) {
++            const QSize modeSize = calculatePixelSize(changeset.get(), output);
+             const QPoint topRight = QPoint(std::ceil(changeset->pos->x() + modeSize.width() / *changeset->scaleSetting), changeset->pos->y());
+             if (topRight.x() > rightMostPosition.x() || (topRight.x() == rightMostPosition.x() && topRight.y() < rightMostPosition.y())) {
+                 rightMostPosition = topRight;
+diff --git a/src/outputconfigurationstore.h b/src/outputconfigurationstore.h
+index 16793852a5..f1cb02ffd0 100644
+--- a/src/outputconfigurationstore.h
++++ b/src/outputconfigurationstore.h
+@@ -49,7 +49,11 @@ public:
+     std::optional<std::pair<OutputConfiguration, ConfigType>> queryConfig(const QList<BackendOutput *> &outputs, bool isLidClosed, AccelerometerOrientation orientation, bool isTabletMode);
+     void storeConfig(const QList<BackendOutput *> &allOutputs, bool isLidClosed);
+ 
+-    void applyMirroring(OutputConfiguration &config, const QList<BackendOutput *> &outputs);
++    /**
++     * applies required adjustments to the output configuration,
++     * namely changes required for mirroring and tiled displays
++     */
++    void applyAdjustments(OutputConfiguration &config, const QList<BackendOutput *> &outputs);
+     bool isAutoRotateActive(const QList<BackendOutput *> &outputs, bool isTabletMode) const;
+     bool isAutoBrightnessActive(const QList<BackendOutput *> &outputs) const;
+ 
+diff --git a/src/scene/itemrenderer_opengl.cpp b/src/scene/itemrenderer_opengl.cpp
+index a2fc64f9f4..92111701b2 100644
+--- a/src/scene/itemrenderer_opengl.cpp
++++ b/src/scene/itemrenderer_opengl.cpp
+@@ -437,7 +437,7 @@ bool ItemRendererOpenGL::renderItem(const RenderTarget &renderTarget, const Rend
+ 
+     // The scissor region must be in the render target local coordinate system.
+     const QSize bufferOffset = renderTarget.transform().map(QSize(viewport.renderOffset().x(), viewport.renderOffset().y()));
+-    Region scissorRegion = Rect(QPoint(bufferOffset.width(), bufferOffset.height()), renderTarget.size() - 2 * bufferOffset);
++    Region scissorRegion = Rect(QPoint(bufferOffset.width(), bufferOffset.height()), viewport.deviceSize());
+     if (renderContext.hardwareClipping) {
+         scissorRegion &= viewport.transform().map(deviceRegion & renderTarget.transformedRect(), renderTarget.transformedSize());
+     }
+diff --git a/src/wayland/outputmanagement_v2.cpp b/src/wayland/outputmanagement_v2.cpp
+index b673d455e5..0719c76de4 100644
+--- a/src/wayland/outputmanagement_v2.cpp
++++ b/src/wayland/outputmanagement_v2.cpp
+@@ -701,6 +701,15 @@ void OutputConfigurationV2Interface::kde_output_configuration_v2_apply(Resource
+                 sendFailure(resource, i18n("%1 cannot mirror itself", output->name()));
+                 return;
+             }
++            if (output->tileInfo()) {
++                const auto it = std::ranges::find_if(allOutputs, [src = *changeset->replicationSource](BackendOutput *other) {
++                    return other->uuid() == src;
++                });
++                if (it != allOutputs.end() && (*it)->tileInfo() && (*it)->tileInfo()->groupId == output->tileInfo()->groupId) {
++                    sendFailure(resource, i18n("%1 cannot mirror another part of itself", output->name()));
++                    return;
++                }
++            }
+         }
+         if (changeset->customModes.has_value()) {
+             for (const auto &info : *changeset->customModes) {
+diff --git a/src/workspace.cpp b/src/workspace.cpp
+index 57cc1829b3..946dce96c0 100644
+--- a/src/workspace.cpp
++++ b/src/workspace.cpp
+@@ -553,7 +553,7 @@ std::expected<void, OutputError> Workspace::applyOutputConfiguration(OutputConfi
+         }
+     }
+ 
+-    m_outputConfigStore->applyMirroring(config, backendOutputs);
++    m_outputConfigStore->applyAdjustments(config, backendOutputs);
+     for (BackendOutput *output : backendOutputs) {
+         if (m_dpms == DpmsState::Off || m_dpms == DpmsState::TurningOff) {
+             config.changeSet(output)->dpmsMode = BackendOutput::DpmsMode::Off;
+@@ -1318,13 +1318,38 @@ LogicalOutput *Workspace::findOutput(const BackendOutput *backendOutput) const
+         return nullptr;
+     }
+ 
+-    const auto it = std::ranges::find_if(m_outputs, [backendOutput](LogicalOutput *logical) {
+-        return logical->backendOutput() == backendOutput
+-            || logical->uuid() == backendOutput->replicationSource();
++    const auto it = std::ranges::find_if(m_outputs, [this, backendOutput](LogicalOutput *logical) {
++        BackendOutput *primary = primaryTileGroupOutput(backendOutput);
++        if (!primary) {
++            primary = backendOutput;
++        }
++        return logical->backendOutput() == primary
++            || logical->uuid() == primary->replicationSource();
+     });
+     return it == m_outputs.end() ? nullptr : *it;
+ }
+ 
++BackendOutput *Workspace::primaryTileGroupOutput(int groupId) const
++{
++    const auto it = m_tileGroupOutputs.find(groupId);
++    return it == m_tileGroupOutputs.end() ? nullptr : it->second;
++}
++
++BackendOutput *Workspace::primaryTileGroupOutput(BackendOutput *output) const
++{
++    if (output->tileInfo()) {
++        return primaryTileGroupOutput(output->tileInfo()->groupId);
++    } else {
++        return nullptr;
++    }
++}
++
++bool Workspace::isNonPrimaryTileOutput(BackendOutput *output) const
++{
++    const auto primary = primaryTileGroupOutput(output);
++    return primary && output != primary;
++}
++
+ void Workspace::slotOutputBackendOutputsQueried()
+ {
+     updateOutputConfiguration();
+@@ -1381,18 +1406,63 @@ void Workspace::updateOutputs()
+     QList<BackendOutput *> newBackendOutputs;
+     bool wakeUp = false;
+ 
++    std::unordered_map<int, std::pair<Region, QSize>> tileGroupRegions;
++    for (BackendOutput *output : availableOutputs) {
++        if (output->isNonDesktop() || !output->tileInfo().has_value()) {
++            continue;
++        }
++        const auto &info = *output->tileInfo();
++        auto &[region, totalSize] = tileGroupRegions[info.groupId];
++        region |= Rect(info.tileLocation, QSize(1, 1));
++        totalSize = info.completeSizeInTiles;
++        qWarning() << "found output in tile group" << info.groupId << info.tileLocation;
++    }
++
++    // For every complete tile group, pick the backend output at tile position 0,0 to represent it.
++    // Always choosing the same one ensures the resulting UUID of the LogicalOutput stays the same
++    m_tileGroupOutputs.clear();
++    for (const auto &[groupId, info] : tileGroupRegions) {
++        const auto [region, totalSize] = info;
++        if (region != Rect(QPoint(), totalSize)) {
++            // In this case, each tile will be presented as its own output
++            qCDebug(KWIN_CORE, "Ignoring incomplete tile group %d", groupId);
++            qWarning() << "Incomplete tile group" << groupId << region << "vs" << totalSize;
++            continue;
++        }
++        m_tileGroupOutputs[groupId] = *std::ranges::find_if(availableOutputs, [groupId](BackendOutput *output) {
++            return output->tileInfo()
++                && output->tileInfo()->groupId == groupId
++                && output->tileInfo()->tileLocation == QPoint(0, 0);
++        });
++        qWarning() << "Tile group" << groupId << "is complete, with a size of" << info.second;
++    }
++
+     for (BackendOutput *output : availableOutputs) {
+         output->setAutoRotateAvailable(m_orientationSensor->isAvailable());
+         output->setAutoBrightnessAvailable(m_lightSensor->isAvailable());
+         if (!wantsToManage(output)) {
+             continue;
+         }
+-        const auto replicationSource = std::ranges::find_if(availableOutputs, [output](BackendOutput *other) {
+-            return other->uuid() == output->replicationSource();
++        BackendOutput *primaryTile = primaryTileGroupOutput(output);
++        if (!primaryTile) {
++            primaryTile = output;
++        }
++        const auto replicationSource = std::ranges::find_if(availableOutputs, [primaryTile](BackendOutput *other) {
++            return other->uuid() == primaryTile->replicationSource();
+         });
+         if (replicationSource != availableOutputs.end() && (*replicationSource)->isEnabled()) {
+             continue;
+         }
++        if (const auto info = output->tileInfo()) {
++            BackendOutput *primary = primaryTileGroupOutput(info->groupId);
++            if (primary && primary != output) {
++                // ignore all outputs of the tile group,
++                // except the one in the tileGroups map
++                qWarning() << "skipping non-'primary' tiled output" << output->name();
++                continue;
++            }
++            qWarning() << "found 'primary' tiled output" << output->name();
++        }
+         newBackendOutputs.append(output);
+     }
+ 
+@@ -1426,13 +1496,28 @@ void Workspace::updateOutputs()
+         const auto existing = std::ranges::find_if(oldLogicalOutputs, [output](LogicalOutput *logical) {
+             return output == logical->backendOutput();
+         });
++        std::optional<int> tileGroupId;
++        if (primaryTileGroupOutput(output)) {
++            tileGroupId = output->tileInfo()->groupId;
++            qWarning() << "creating logical output for tile group" << tileGroupId;
++        } else {
++            qWarning() << "creating logical output for" << output->name();
++        }
+         if (existing == oldLogicalOutputs.end()) {
+-            m_outputs.push_back(new LogicalOutput(output));
++            m_outputs.push_back(new LogicalOutput(output, tileGroupId));
+         } else {
+             m_outputs.push_back(*existing);
+         }
+         // update geometry
+-        m_outputs.back()->setData(output->position() - topLeftMostCoordinates, output->modeSize(),
++        QSize modeSize = output->modeSize();
++        if (tileGroupId.has_value()) {
++            const auto info = output->tileInfo();
++            modeSize = QSize{
++                info->tileSizeInPixels.width() * info->completeSizeInTiles.width(),
++                info->tileSizeInPixels.height() * info->completeSizeInTiles.height(),
++            };
++        }
++        m_outputs.back()->setData(output->position() - topLeftMostCoordinates, modeSize,
+                                   output->refreshRate(), output->transform(), output->scale(),
+                                   generateDescription(output, newBackendOutputs));
+         if (existing != oldLogicalOutputs.end()) {
+diff --git a/src/workspace.h b/src/workspace.h
+index 12062bc01c..6a29b6f39b 100644
+--- a/src/workspace.h
++++ b/src/workspace.h
+@@ -330,6 +330,9 @@ public:
+     QString outputLayoutId() const;
+     QList<LogicalOutput *> outputs() const;
+     LogicalOutput *outputAt(const QPointF &pos) const;
++    BackendOutput *primaryTileGroupOutput(int tileGroupId) const;
++    BackendOutput *primaryTileGroupOutput(BackendOutput *output) const;
++    bool isNonPrimaryTileOutput(BackendOutput *output) const;
+ 
+     /**
+      * Set "Show Desktop" status
+@@ -654,6 +657,7 @@ private:
+     QList<LogicalOutput *> m_outputs;
+     LogicalOutput *m_activeOutput = nullptr;
+     QList<LogicalOutput *> m_outputOrder;
++    std::unordered_map<int, BackendOutput *> m_tileGroupOutputs;
+ 
+     Window *m_activeWindow;
+     Window *m_moveResizeWindow;
+-- 
+2.56.0
+

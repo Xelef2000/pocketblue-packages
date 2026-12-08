@@ -1,0 +1,12 @@
+[Unit]
+Description=Bounded Surface Duo 2 Rust touch trial
+After=systemd-udevd.service
+AssertPathExists=/etc/surface-duo2/enable-experimental-input
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/duo2-rust-touch-trial-20261110-01/run-trial
+ExecStopPost=/usr/bin/systemctl restart surface-duo2-input.target
+RuntimeMaxSec=55
+TimeoutStopSec=5
+KillMode=control-group

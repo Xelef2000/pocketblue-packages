@@ -1,0 +1,9 @@
+#!/bin/sh
+# Full MM low-power suspend removes the QRTR modem; restore DMS before rescan.
+set -eu
+tr '\000' '\n' < /proc/device-tree/compatible | grep -qx microsoft,surface-duo2 || exit 0
+[ "$(nmcli radio wwan)" = enabled ] || exit 0
+qmicli --device=qrtr://0 --dms-set-operating-mode=online
+# QRTR service return does not reliably recreate an MM object on this build.
+# Queue restart so the sleep service can finish and logind can complete resume.
+systemctl --no-block try-restart ModemManager.service

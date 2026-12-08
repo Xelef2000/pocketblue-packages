@@ -1,0 +1,11 @@
+--- a/js/ui/status/network.js
++++ b/js/ui/status/network.js
+@@ -673,7 +673,7 @@
+         case NM.ActiveConnectionState.ACTIVATING:
+             return 'network-cellular-acquiring-symbolic';
+         case NM.ActiveConnectionState.ACTIVATED: {
+-            const qualityString = signalToIcon(this._mobileDevice.signal_quality);
++            const qualityString = signalToIcon(this._mobileDevice?.signal_quality ?? 0);
+             return `network-cellular-signal-${qualityString}-symbolic`;
+         }
+         default:

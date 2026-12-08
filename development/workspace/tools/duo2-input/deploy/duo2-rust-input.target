@@ -1,0 +1,9 @@
+[Unit]
+Description=Surface Duo 2 Rust touch and pen
+AssertPathExists=/etc/surface-duo2/enable-experimental-input
+Requires=duo2-rust-pen.service duo2-rust-touch.service
+After=duo2-rust-pen.service duo2-rust-touch.service
+Conflicts=surface-duo2-input.target
+
+[Install]
+WantedBy=multi-user.target

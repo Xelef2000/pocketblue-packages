@@ -1,0 +1,9 @@
+# STAGED EXAMPLE ONLY. Do not activate in the current GNOME deployment.
+# Requires separate Phoc outputs DSI-1 (left), DSI-2 (right), verified on hardware.
+# A later trial must replace the Mutter tiled mapping, not stack on top of it.
+ACTION=="remove", GOTO="duo2_phosh_touch_end"
+SUBSYSTEM!="input", GOTO="duo2_phosh_touch_end"
+KERNEL!="event*", GOTO="duo2_phosh_touch_end"
+ATTRS{name}=="IPTSD Virtual Microsoft D6 left touchscreen 045E:0C1E", ENV{WL_OUTPUT}="DSI-1", ENV{LIBINPUT_CALIBRATION_MATRIX}="1 0 0 0 1 0"
+ATTRS{name}=="IPTSD Virtual Microsoft D6 right touchscreen 045E:0C1F", ENV{WL_OUTPUT}="DSI-2", ENV{LIBINPUT_CALIBRATION_MATRIX}="1 0 0 0 1 0"
+LABEL="duo2_phosh_touch_end"

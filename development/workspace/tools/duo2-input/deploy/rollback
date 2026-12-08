@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+# Stop both Rust emitters before restoring any original worker. Preserve the
+# original unit files and all calibration/history for diagnosis and retry.
+systemctl stop duo2-rust-input.target duo2-rust-touch.service duo2-rust-pen.service
+systemctl disable duo2-rust-input.target
+# The image's original target has no [Install] section; recreate its explicit
+# boot dependency instead of relying on `enable` to add a missing link.
+systemctl add-wants multi-user.target surface-duo2-input.target
+systemctl restart surface-duo2-input.target
+logger -t duo2-rust-input 'Restored original touch and pen services'

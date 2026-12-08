@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Rebuild Fedora's daemon with the two upstream suspend/reconnect fixes.
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+package="$repo/surface-duo2/modemmanager"
+source_rpm=${1:?Usage: build-duo2-modemmanager-rpm Fedora-ModemManager-1.24.2-3.fc44.src.rpm}
+expected=b631c92474bd8cbc5410fab9a80a7522543ef2984ff84c4c12a920c9098d4a7c
+test "$(sha256sum "$source_rpm" | cut -d ' ' -f 1)" = "$expected"
+work=$(mktemp -d "${TMPDIR:-/tmp}/duo2-modem-rpm.XXXXXX")
+rpm -i --define "_topdir $work" "$source_rpm"
+cp "$package/ModemManager.spec" "$work/SPECS/"
+cp "$package/"*.patch "$work/SOURCES/"
+rpmbuild -ba --noclean --define "_topdir $work" "$work/SPECS/ModemManager.spec"
+printf '\nBuild directory retained at: %s\n' "$work"

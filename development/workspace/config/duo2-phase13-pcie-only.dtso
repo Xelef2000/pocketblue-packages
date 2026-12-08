@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/dts-v1/;
+/plugin/;
+
+/*
+ * Phase 13 isolation test: retain PCIe0 and its PHY from the full Wi-Fi DTB,
+ * but prevent the WCN PMU sequencer and PCI endpoint from probing. This
+ * distinguishes a host-controller/link-training failure from a WLAN power
+ * sequence failure.
+ */
+
+/ {
+	fragment@0 {
+		target-path = "/wcn6855-pmu";
+
+		__overlay__ {
+			status = "disabled";
+		};
+	};
+
+	fragment@1 {
+		target-path = "/soc@0/pcie@1c00000/pcie@0/wifi@0";
+
+		__overlay__ {
+			status = "disabled";
+		};
+	};
+};

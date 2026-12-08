@@ -1,0 +1,16 @@
+[Unit]
+Description=Surface Duo 2 Qualcomm SLPI sensor subsystem
+Before=ssc-hinge-iio.service
+ConditionPathExists=/sys/class/remoteproc/remoteproc0/state
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/hexagonrpcd-prearmed-retry2 -f /dev/fastrpc-sdsp -d sdsp -s -R /usr/share/qcom/sm8350/Microsoft/surface-duo2
+ExecStartPost=/bin/sh -ec 'state=$(cat /sys/class/remoteproc/remoteproc0/state); [ "$state" = running ] || echo start > /sys/class/remoteproc/remoteproc0/state'
+ExecStopPost=/bin/sh -ec 'state=$(cat /sys/class/remoteproc/remoteproc0/state); [ "$state" != running ] || echo stop > /sys/class/remoteproc/remoteproc0/state'
+Restart=on-failure
+RestartSec=2
+TimeoutStartSec=45
+
+[Install]
+WantedBy=multi-user.target

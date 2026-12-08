@@ -1,0 +1,19 @@
+--- a/js/ui/status/network.js
++++ b/js/ui/status/network.js
+@@ -546,7 +546,7 @@
+ 
+     _onConnectionChanged(connection) {
+         const item = this._connectionItems.get(connection);
+-        item.updateForConnection(connection);
++        item?.updateForConnection(connection);
+     }
+ 
+     _resortItem(item) {
+@@ -588,6 +588,7 @@
+         if (!item)
+             return;
+ 
++        connection.disconnectObject(this);
+         this._itemSorter.delete(item);
+         this._connectionItems.delete(connection);
+         item.destroy();

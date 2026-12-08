@@ -1,0 +1,7 @@
+[Unit]
+Description=Restore Surface Duo 2 advertised USB charging current
+ConditionPathExists=/sys/class/power_supply/qcom-battmgr-usb/input_current_limit
+
+[Service]
+Type=oneshot
+ExecStart=/etc/duo2-charging/duo2-usb-current-limit

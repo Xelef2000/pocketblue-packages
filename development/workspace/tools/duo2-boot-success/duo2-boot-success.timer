@@ -1,0 +1,9 @@
+[Unit]
+Description=Mark Surface Duo 2 boot successful after startup
+
+[Timer]
+OnBootSec=3min
+Unit=duo2-boot-success.service
+
+[Install]
+WantedBy=timers.target

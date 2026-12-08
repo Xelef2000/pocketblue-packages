@@ -1,0 +1,13 @@
+[Unit]
+Description=Temporary Surface Duo 2 safe charge current test
+DefaultDependencies=no
+After=sysinit.target
+Before=basic.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/duo2-safe-charge-test
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

@@ -1,10 +1,10 @@
 %global commit 2f1baf1fc8929e6c48370be543ad028ac7ad4131
-%global kver 7.2.0-rc7-duo2-pb3
+%global kver 7.2.0-rc7-duo2-pb4
 %global debug_package %{nil}
 
 Name:           kernel-surface-duo2
 Version:        7.2~rc7
-Release:        3%{?dist}
+Release:        4%{?dist}
 Summary:        Reconstructed Surface Duo 2 kernel test candidate
 License:        GPL-2.0-only
 URL:            https://github.com/Xelef2000/pocketblue-packages
@@ -17,6 +17,7 @@ Source4:        qcom-ssc-hinge-iio.c
 Source5:        hinge.Makefile
 Source6:        SHA512SUMS
 Source7:        README.md
+Source8:        0028-spi-hid-defer-probe-irq.patch
 BuildRequires:  gcc make binutils bison flex bc perl-interpreter patch coreutils
 BuildRequires:  openssl-devel elfutils-libelf-devel python3 kmod tar xz
 Requires:       kmod
@@ -32,6 +33,7 @@ Project Mu boot integration must be validated separately before phone use.
 (cd %{_sourcedir} && sha512sum -c %{SOURCE6})
 %setup -q -n linux-%{commit}
 patch --batch --forward --fuzz=0 -p1 < %{SOURCE1}
+patch --batch --forward --fuzz=0 -p1 < %{SOURCE8}
 mkdir -p hinge
 cp %{SOURCE4} hinge/qcom-ssc-hinge-iio.c
 cp %{SOURCE5} hinge/Makefile
@@ -77,6 +79,8 @@ depmod -b %{buildroot}/usr %{kver}
 /usr/lib/modules/%{kver}/
 
 %changelog
+* Mon Sep 28 2026 Felix <felix@niederer.dev> - 7.2~rc7-4
+- Defer SPI-HID probe IRQ handling until reset release for boot testing
 * Wed Sep 23 2026 Felix <felix@niederer.dev> - 7.2~rc7-3
 - Enable the NetBIOS helper required by the FedoraWorkstation firewall zone
 * Wed Sep 23 2026 Felix <felix@niederer.dev> - 7.2~rc7-2

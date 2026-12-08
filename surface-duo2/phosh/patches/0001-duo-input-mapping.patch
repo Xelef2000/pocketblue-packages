@@ -1,0 +1,121 @@
+--- a/src/seat.c
++++ b/src/seat.c
+@@ -33,6 +33,7 @@
+ #include <wlr/types/wlr_xcursor_manager.h>
+ 
+ #include <libinput.h>
++#include <libudev.h>
+ #include <time.h>
+ 
+ enum {
+@@ -484,6 +485,91 @@
+ }
+ 
+ 
++/* wlroots 0.20 no longer populates touch->output_name from WL_OUTPUT. */
++static PhocOutput *
++get_output_from_udev (PhocSeat *self, PhocInputDevice *device)
++{
++  PhocDesktop *desktop = phoc_server_get_desktop (phoc_server_get_default ());
++  struct libinput_device *handle;
++  struct udev_device *udev;
++  PhocOutput *output;
++
++  if (!wlr_input_device_is_libinput (phoc_input_device_get_device (device)))
++    return NULL;
++  handle = phoc_input_device_get_libinput_device_handle (device);
++  if (!handle)
++    return NULL;
++  udev = libinput_device_get_udev_device (handle);
++  if (!udev)
++    return NULL;
++  output = phoc_desktop_find_output_by_name (desktop,
++                                             udev_device_get_property_value (udev, "WL_OUTPUT"));
++  udev_device_unref (udev);
++  return output;
++}
++
++/* Keep the GNOME tiled calibration in udev; Phoc needs individual panels. */
++static PhocOutput *
++get_duo_touch_output (PhocInputDevice *device)
++{
++  PhocDesktop *desktop = phoc_server_get_desktop (phoc_server_get_default ());
++  const char *name = phoc_input_device_get_name (device);
++  const char *connector = NULL;
++  struct libinput_device *handle;
++  PhocOutput *output;
++  const float identity[6] = { 1, 0, 0, 0, 1, 0 };
++
++  if (g_strcmp0 (name, "IPTSD Virtual Microsoft D6 left touchscreen 045E:0C1E") == 0)
++    connector = "DSI-1";
++  else if (g_strcmp0 (name, "IPTSD Virtual Microsoft D6 right touchscreen 045E:0C1F") == 0)
++    connector = "DSI-2";
++  if (!connector)
++    return NULL;
++  output = phoc_desktop_find_output_by_name (desktop, connector);
++  if (!output)
++    return NULL;
++  if (!wlr_input_device_is_libinput (phoc_input_device_get_device (device)))
++    return output;
++  handle = phoc_input_device_get_libinput_device_handle (device);
++  if (handle && libinput_device_config_calibration_has_matrix (handle))
++    libinput_device_config_calibration_set_matrix (handle, identity);
++  return output;
++}
++
++/* The Duo worker emits one gapless tablet covering both portrait panels. */
++static gboolean
++map_duo_pen (PhocSeat *self, PhocInputDevice *device)
++{
++  PhocDesktop *desktop = phoc_server_get_desktop (phoc_server_get_default ());
++  PhocOutput *left, *right;
++  struct wlr_box a, b, region;
++
++  if (g_strcmp0 (phoc_input_device_get_name (device),
++                 "IPTSD Virtual Microsoft Surface Duo 2 Pen 045E:0C20") != 0)
++    return FALSE;
++  left = phoc_desktop_find_output_by_name (desktop, "DSI-1");
++  right = phoc_desktop_find_output_by_name (desktop, "DSI-2");
++  if (!left || !right || !left->wlr_output->enabled || !right->wlr_output->enabled ||
++      left->wlr_output->transform != WL_OUTPUT_TRANSFORM_NORMAL ||
++      right->wlr_output->transform != WL_OUTPUT_TRANSFORM_NORMAL)
++    return FALSE;
++  wlr_output_layout_get_box (desktop->layout, left->wlr_output, &a);
++  wlr_output_layout_get_box (desktop->layout, right->wlr_output, &b);
++  if (a.width <= 0 || a.height <= 0 || a.width != b.width || a.height != b.height ||
++      a.y != b.y || a.x + a.width != b.x)
++    return FALSE;
++  region = (struct wlr_box) { a.x, a.y, a.width + b.width, a.height };
++  wlr_cursor_map_input_to_output (self->cursor->cursor,
++                                  phoc_input_device_get_device (device), NULL);
++  wlr_cursor_map_input_to_region (self->cursor->cursor,
++                                  phoc_input_device_get_device (device), &region);
++  g_hash_table_remove (desktop->input_output_map, phoc_input_device_get_name (device));
++  g_debug ("Mapping Duo tablet to both portrait panels (%d,%d %dx%d)",
++           region.x, region.y, region.width, region.height);
++  return TRUE;
++}
++
++
+ static void
+ seat_set_device_output_mappings (PhocSeat *self, PhocInputDevice *device)
+ {
+@@ -504,7 +590,17 @@
+     g_assert_not_reached ();
+   }
+ 
+-  output = get_output_from_settings (self, device);
++  wlr_cursor_map_input_to_region (cursor, phoc_input_device_get_device (device), NULL);
++  if (map_duo_pen (self, device))
++    return;
++
++  output = get_duo_touch_output (device);
++
++  if (!output)
++    output = get_output_from_settings (self, device);
++
++  if (!output)
++    output = get_output_from_udev (self, device);
+ 
+   if (!output)
+     output = get_output_from_wlroots (self, device);

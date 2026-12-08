@@ -1,0 +1,2 @@
+# Identify the Duo 2's Qualcomm force-feedback motor for active-seat feedbackd.
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT}=="1", SUBSYSTEMS=="input", ATTRS{name}=="PM8350B haptics", TAG+="uaccess", ENV{FEEDBACKD_TYPE}="vibra"

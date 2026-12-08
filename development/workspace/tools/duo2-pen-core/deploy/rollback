@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+# Only this experiment's drop-in is removed. Restart the complete input target:
+# stopping its required pen unit also stops the PartOf touch workers.
+dropin=/etc/systemd/system/iptsd-duo2@pen.service.d/90-rust-pipeline.conf
+if [ -f "$dropin" ]; then
+    rm -- "$dropin"
+    systemctl daemon-reload
+    systemctl restart surface-duo2-input.target
+    logger -t duo2-rust-pen 'Restored the iptsd pen worker'
+fi

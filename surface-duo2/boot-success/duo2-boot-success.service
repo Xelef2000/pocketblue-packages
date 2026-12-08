@@ -1,0 +1,11 @@
+[Unit]
+Description=Mark verified Surface Duo 2 slot A boot successful
+Requires=graphical.target
+After=graphical.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/libexec/duo2-boot-success
+Restart=on-failure
+RestartSec=60s

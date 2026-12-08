@@ -1,0 +1,108 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Duo 2 edge measurement</title>
+<style>
+html,body {margin:0;background:#101318;color:white;font:20px sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+html.pen,html.pen body {background:white;color:#111}
+#start {position:fixed;left:10%;top:30%;width:30%;padding:20px}
+#target {position:fixed;width:24px;height:24px;margin:-12px;pointer-events:none;display:none}
+#target::before,#target::after {content:'';position:absolute;background:#ff493e}
+#target::before {width:24px;height:2px;top:11px}
+#target::after {height:24px;width:2px;left:11px}
+html.rightedge #target {width:12px;height:12px;margin:-6px}
+html.rightedge #target::before {width:12px;top:5px}
+html.rightedge #target::after {height:12px;left:5px}
+#status {position:fixed;left:8%;top:23%;max-width:32%;pointer-events:none}
+</style>
+<button id="start">Start touch-only measurement</button><div id="target"></div><div id="status">No calibration changes. Keep the device orientation fixed.</div>
+<script>
+const target=document.querySelector('#target'), status=document.querySelector('#status');
+const penMode=new URLSearchParams(location.search).has('pen');
+const touchUpperMode=!penMode&&new URLSearchParams(location.search).has('touchupper');
+const touchTraceMode=!penMode&&new URLSearchParams(location.search).has('touchtrace');
+const touchPressureMode=!penMode&&new URLSearchParams(location.search).has('touchpressure');
+const touchHoldMode=!penMode&&(new URLSearchParams(location.search).has('touchhold')||touchTraceMode||touchPressureMode);
+const verticalProfileMode=penMode&&new URLSearchParams(location.search).has('verticalprofile');
+const bottomPrecisionMode=penMode&&new URLSearchParams(location.search).has('bottomprecision');
+const edgePrecisionMode=penMode&&(new URLSearchParams(location.search).has('edgeprecision')||bottomPrecisionMode||verticalProfileMode);
+const boundaryTiltMode=penMode&&new URLSearchParams(location.search).has('boundarytilt');
+const tiltMode=penMode&&(new URLSearchParams(location.search).has('tilt')||boundaryTiltMode);
+const rightEdgeMode=penMode&&new URLSearchParams(location.search).has('rightedge');
+const edgeHeightsMode=rightEdgeMode&&new URLSearchParams(location.search).has('corners');
+if(penMode)document.documentElement.classList.add('pen');
+if(rightEdgeMode||boundaryTiltMode||edgePrecisionMode)document.documentElement.classList.add('rightedge');
+const inputType=penMode?'pen':'touch';
+document.querySelector('#start').textContent=`Start ${inputType}-only measurement`;
+function sample(e) {return [performance.now(),e.clientX,e.clientY,e.pressure,e.width,e.height,e.tiltX,e.tiltY,Date.now()];}
+let points=[], rows=[], rejected=[], index=-1, contact=null, readyAt=0, geometry;
+let pressureTimer=null;
+function pressureGuide() {
+  if(!contact||!touchPressureMode)return;
+  const elapsed=performance.now()-contact.started;
+  const phase=elapsed<2000?'light':elapsed<5000?'firmer':elapsed<7000?'light-again':'lift';
+  if(contact.guidance.at(-1)?.phase!==phase)contact.guidance.push({phase,time:performance.now()});
+  const instruction={light:'Keep a LIGHT touch; hold the finger in place.',firmer:'Gently press a little FIRMER without sliding.', 'light-again':'Return to a LIGHT touch, without sliding.',lift:'LIFT your finger now.'}[phase];
+  status.textContent=`${instruction} ${index+1}/${points.length}. Aim at the cross, not the cursor.`;
+}
+document.addEventListener('contextmenu',e=>e.preventDefault(),{capture:true});
+// Cancel native long-press actions; measurement still uses Pointer Events.
+document.addEventListener('touchstart',e=>{
+  if(touchHoldMode&&index>=0&&index<points.length)e.preventDefault();
+},{passive:false});
+const stamp=new Date().toISOString().replaceAll(':','-');
+function save() {
+  const blob=new Blob([JSON.stringify({inputType,touchUpperMode,touchHoldMode,touchTraceMode,touchPressureMode,rightEdgeMode,boundaryTiltMode,edgePrecisionMode,edgeHeightsMode,bottomPrecisionMode,verticalProfileMode,geometry,points,rows,rejected},null,2)],{type:'application/json'});
+  const link=document.createElement('a'); link.href=URL.createObjectURL(blob);
+  link.download=`duo2-${inputType}-edges-${stamp}.json`; link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+}
+function show() {
+  if(index>=points.length) {target.style.display='none';status.textContent='Complete. Results downloaded. Tell the assistant done.';save();return;}
+  const p=points[index];target.style.display='block';
+  target.style.left=`${p.x*innerWidth}px`;target.style.top=`${p.y*innerHeight}px`;
+  const angle=tiltMode ? ['Pen upright (perpendicular). ', 'Lean the pen body LEFT about 30 degrees. ', 'Lean the pen body RIGHT about 30 degrees. '][p.repeat] : (rightEdgeMode||edgePrecisionMode) ? 'Pen upright; aim at the cross, not the cursor. ' : '';
+  status.textContent=touchPressureMode ? `Place one fingertip on the cross and follow the pressure prompts for 7 seconds. ${index+1}/${points.length}. Do not slide or follow the cursor.` : touchHoldMode ? `Hold one fingertip still on the cross for one second, then lift. ${index+1}/${points.length}.` : `${angle}Tap the cross center once, then lift. ${index+1}/${points.length}. No hurry.`;
+}
+document.querySelector('#start').onclick=async()=>{
+  await document.documentElement.requestFullscreen();
+  await new Promise(resolve=>setTimeout(resolve,400));
+  geometry={width:innerWidth,height:innerHeight,dpr:devicePixelRatio,timeOrigin:performance.timeOrigin};
+  if((touchHoldMode||touchUpperMode||rightEdgeMode||boundaryTiltMode||edgePrecisionMode) && innerWidth<=innerHeight){status.textContent='Use landscape with both panels side by side, then press Start again.';return;}
+  // TILE occupies two equal regions; avoid the hinge in either rotation.
+  const local=verticalProfileMode ? [.8,.9,.94,.97,.99].flatMap(y=>[.5,.97].map(x=>[x,y])) : bottomPrecisionMode ? [.5,.85,.97,.99].map(x=>[x,.97]) : edgePrecisionMode ? [.5,.92,.97,.99].map(x=>[x,.5]) : boundaryTiltMode ? [.92,.97,.99].map(x=>[x,.5]) : rightEdgeMode ? (edgeHeightsMode?[.03,.5,.97]:[.2,.5,.8]).flatMap(y=>[.5,.85,.92,.97,.99].map(x=>[x,y])) : tiltMode ? [.03,.5,.97].map(x=>[x,.5]) : new URLSearchParams(location.search).has('edges')
+    ? [.01,.03,.05,.08,.92,.95,.97,.99].map(x=>[x,.5])
+    : [[.03,.04],[.5,.04],[.97,.04],[.03,.15],[.97,.15],
+       [.03,.5],[.5,.5],[.97,.5],[.03,.96],[.97,.96]];
+  const selectedLocal=touchPressureMode ? [.5,.90,.96,.99].map(x=>[x,.4]) : touchTraceMode ? [[.5,.15],[.95,.15]] : touchHoldMode ? [.04,.15].flatMap(y=>[.5,.92,.95,.98].map(x=>[x,y])) : touchUpperMode ? [.04,.10,.20].flatMap(y=>[.5,.92,.97].map(x=>[x,y])) : local;
+  for(let panel=0;panel<2;panel++) for(const [x,y] of selectedLocal) for(let repeat=0;repeat<(touchHoldMode?1:verticalProfileMode?2:(tiltMode||edgePrecisionMode)?3:penMode?1:2);repeat++)
+    points.push(innerWidth>innerHeight ? {x:(panel+x)/2,y,panel,repeat} : {x,y:(panel+y)/2,panel,repeat});
+  document.querySelector('#start').remove();index=0;readyAt=performance.now()+600;show();
+};
+document.addEventListener('pointerdown',e=>{
+  if(e.pointerType!==inputType||index<0||index>=points.length||performance.now()<readyAt)return;
+  if(contact) {contact.multitouch=true;return;}
+  if(innerWidth!==geometry.width||innerHeight!==geometry.height){status.textContent='Orientation changed. Stop and tell the assistant.';index=-1;save();return;}
+  contact={id:e.pointerId,index,target:points[index],started:performance.now(),samples:[],multitouch:false};
+  contact.samples.push(sample(e));
+  if(touchPressureMode){contact.guidance=[];pressureGuide();pressureTimer=setInterval(pressureGuide,100);}
+});
+document.addEventListener('pointermove',e=>{
+  if(contact&&e.pointerId===contact.id)contact.samples.push(sample(e));
+});
+function finish(e) {
+  if(!contact||e.pointerId!==contact.id)return;
+  if(pressureTimer!==null){clearInterval(pressureTimer);pressureTimer=null;}
+  contact.samples.push(sample(e));
+  contact.end=e.type;
+  if(touchHoldMode&&(e.type!=='pointerup'||contact.multitouch||performance.now()-contact.started<(touchPressureMode?7000:650))) {
+    rejected.push(contact);contact=null;readyAt=performance.now()+600;show();
+    status.textContent=touchPressureMode?'Contact interrupted. Repeat this cross; keep contact until the LIFT prompt.':'Hold was too short or interrupted. Repeat this same cross for one second, then lift.';
+    return;
+  }
+  rows.push(contact);
+  if(!contact.multitouch)index++;
+  contact=null;readyAt=performance.now()+600;show();
+}
+document.addEventListener('pointerup',finish);document.addEventListener('pointercancel',finish);
+</script>

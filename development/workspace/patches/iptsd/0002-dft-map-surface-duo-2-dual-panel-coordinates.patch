@@ -1,0 +1,61 @@
+From: DUOLlinux bring-up <duollinux@localhost>
+Subject: [PATCH] dft: map Surface Duo 2 dual-panel coordinates
+
+The D6 controller reports the 30-row panel direction through the DFT X
+window and both 21-column panels as one continuous direction through the DFT
+Y window. The generic metadata describes only one panel, so the default DFT
+geometry swaps the dimensions and clamps much of the coordinate range.
+
+Transpose both the primary and tilt-transmitter coordinates and use a
+42-column by 30-row antenna space for Surface Duo 2. A live eight-corner test
+then covered both portrait panels in their correct left/right order on the
+shared 9600 by 7200 stylus axis.
+---
+ src/core/generic/dft.hpp | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/src/core/generic/dft.hpp b/src/core/generic/dft.hpp
+index e0f87ec..af4a641 100644
+--- a/src/core/generic/dft.hpp
++++ b/src/core/generic/dft.hpp
+@@ -120,6 +120,9 @@ private:
+ 
+ 		u8 width = dft.width;
+ 		u8 height = dft.height;
++		const bool is_surface_duo_2 =
++			m_info.vendor == 0x045e && m_info.product == 0x0c1d &&
++			m_info.meta.has_value();
+ 
+ 		if ((width == 0 || height == 0) && m_info.meta.has_value()) {
+ 			width = m_info.meta->columns;
+@@ -141,6 +144,19 @@ private:
+ 			return;
+ 		}
+ 
++		/*
++		 * Surface Duo 2's D6 reports the 30-row panel direction through the
++		 * DFT X window and both 21-column panels as one continuous direction
++		 * through the DFT Y window.  The generic metadata describes one panel,
++		 * so transpose the axes and expand the horizontal antenna count to the
++		 * two-panel coordinate space.
++		 */
++		if (is_surface_duo_2) {
++			std::swap(x, y);
++			width = static_cast<u8>(m_info.meta->columns * 2);
++			height = m_info.meta->rows;
++		}
++
+ 		m_stylus.proximity = true;
+ 
+ 		x /= width - 1;
+@@ -159,6 +175,9 @@ private:
+ 			f64 yt = this->interpolate_position(dft.y[1]);
+ 
+ 			if (!std::isnan(xt) && !std::isnan(yt)) {
++				if (is_surface_duo_2)
++					std::swap(xt, yt);
++
+ 				xt /= width - 1;
+ 				yt /= height - 1;
+-- 
+2.55.0

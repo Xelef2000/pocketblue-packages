@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Build only; never installs or restarts the desktop.
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+package="$repo/surface-duo2/gnome-shell"
+work=$(mktemp -d "${TMPDIR:-/tmp}/duo2-shell-rpm.XXXXXX")
+rpmbuild -ba --define "_topdir $work" --define "_sourcedir $package" \
+    "$package/surface-duo2-shell.spec"
+mkdir "$work/verify-payload"
+rpm2cpio "$work"/RPMS/noarch/surface-duo2-shell-*.noarch.rpm | \
+    (cd "$work/verify-payload" && cpio -idm --quiet)
+source_dir="$work/verify-payload/usr/share/surface-duo2/gnome-shell"
+node "$repo/tests/test_shell_keyboard_lifecycle.mjs" "$source_dir/keyboard.js"
+node "$repo/tests/test_shell_unlock_focus.mjs" "$source_dir/unlockDialog.js"
+node "$repo/tests/test_shell_network_lifecycle.mjs" "$source_dir/status/network.js"
+node "$repo/tests/test_shell_modem_initialization.mjs" "$source_dir/status/network.js"
+printf '\nBuild directory retained at: %s\n' "$work"

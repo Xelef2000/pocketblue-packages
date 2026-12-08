@@ -1,0 +1,3 @@
+; Qualcomm SSC communicates through QRTR, not an IIO character device.
+; Permit only the sensor proxy's own QRTR sockets; keep its domain confined.
+(allow iiosensorproxy_t self (qipcrtr_socket (create bind read write getattr getopt setopt)))

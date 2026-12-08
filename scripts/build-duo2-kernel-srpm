@@ -16,7 +16,7 @@ else
       "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/snapshot/$archive" \
       --output "$work/SOURCES/$archive"
 fi
-for name in candidate.patch kernel-r69.config fedora.config qcom-ssc-hinge-iio.c hinge.Makefile SHA512SUMS README.md; do
+for name in candidate.patch 0028-spi-hid-defer-probe-irq.patch kernel-r69.config fedora.config qcom-ssc-hinge-iio.c hinge.Makefile SHA512SUMS README.md; do
     cp -- "$src/$name" "$work/SOURCES/$name"
 done
 (cd "$work/SOURCES" && sha512sum -c SHA512SUMS)

@@ -1,0 +1,69 @@
+#!/usr/bin/python3
+"""Opt-in ADSP-only system-suspend wake policy; never stops firmware."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+
+BASE = Path('/run/surface-duo2-wake-policy')
+STATE = BASE / 'saved.json'
+WAKE = Path('/sys/devices/platform/soc@0/3000000.remoteproc/power/wakeup')
+
+
+def identify():
+    if b'microsoft,surface-duo2' not in Path('/proc/device-tree/compatible').read_bytes().split(b'\0'):
+        raise RuntimeError('Not a Surface Duo 2')
+    matches = [p for p in Path('/sys/class/remoteproc').glob('remoteproc*')
+               if (p / 'name').read_text().strip() == 'adsp']
+    if len(matches) != 1 or (matches[0] / 'device').resolve() != WAKE.parent.parent:
+        raise RuntimeError('Unexpected ADSP device')
+    if (matches[0] / 'state').read_text().strip() != 'running':
+        raise RuntimeError('ADSP is not running')
+    # Without the downstream GLINK policy callbacks, this knob is insufficient.
+    symbols = {line.split()[-1] for line in Path('/proc/kallsyms').read_text().splitlines() if line.split()}
+    if not {'qcom_pas_suspend', 'qcom_glink_smem_suspend'} <= symbols:
+        raise RuntimeError('Required kernel wake-policy callbacks absent')
+
+
+def run(phase):
+    if phase == 'pre':
+        if STATE.exists():
+            raise RuntimeError('Previous wake-policy restoration pending')
+        identify()
+        old = WAKE.read_text().strip()
+        if old not in ('enabled', 'disabled'):
+            raise RuntimeError('Unexpected ADSP wake value')
+        with STATE.open('x') as stream:
+            json.dump({'old': old}, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        WAKE.write_text('disabled\n')
+        if WAKE.read_text().strip() != 'disabled':
+            raise RuntimeError('Failed to disable ADSP wake')
+        print('ADSP_WAKE_DISABLED previous=' + old, flush=True)
+    elif phase == 'post':
+        if not STATE.exists():
+            return
+        old = json.loads(STATE.read_text())['old']
+        if old not in ('enabled', 'disabled'):
+            raise RuntimeError('Invalid saved wake value')
+        WAKE.write_text(old + '\n')
+        if WAKE.read_text().strip() != old:
+            raise RuntimeError('Failed to restore ADSP wake')
+        STATE.unlink()
+        print('ADSP_WAKE_RESTORED value=' + old, flush=True)
+    else:
+        raise ValueError('Expected pre or post')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('phase', choices=('pre', 'post'))
+    args = parser.parse_args()
+    if os.geteuid() != 0:
+        parser.error('root required')
+    BASE.mkdir(mode=0o700, exist_ok=True)
+    with (BASE / 'lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        run(args.phase)

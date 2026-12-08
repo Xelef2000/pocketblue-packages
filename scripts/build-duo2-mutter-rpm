@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Build in an existing Fedora 44 ARM64 builder with upstream build dependencies.
+# Never installs on a device or restarts services.
+set -euo pipefail
+[[ $# == 3 ]] || { echo 'usage: build-duo2-mutter-rpm UPSTREAM_SRPM BUILDER NEW_OUTPUT_DIR' >&2; exit 2; }
+srpm=$(realpath "$1")
+builder=$2
+out=$3
+[[ ! -e "$out" ]]
+[[ $(sha256sum "$srpm" | cut -d' ' -f1) == 9da8b1f94a05b91e638d2975e1e2fa528e1f8f544e7bb0b8c0c68efde1fdcdfc ]]
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+mkdir -p "$out/upstream"
+out=$(realpath "$out")
+rpm2cpio "$srpm" | (cd "$out/upstream" && cpio -idm --quiet)
+top="/root/duo2-mutter-rpm-$(date +%Y%m%d-%H%M%S)"
+podman exec "$builder" test "$(podman exec "$builder" uname -m)" = aarch64
+podman exec "$builder" mkdir -p "$top/SOURCES" "$top/SPECS"
+podman cp "$out/upstream/mutter-50.5.tar.xz" "$builder:$top/SOURCES/"
+for patch in "$repo"/surface-duo2/mutter/*.patch; do
+    podman cp "$patch" "$builder:$top/SOURCES/"
+done
+podman cp "$repo/surface-duo2/mutter/mutter.spec" "$builder:$top/SPECS/"
+flags=()
+if [[ ${DUO2_CC1_ACCELERATOR:-0} == 1 ]]; then
+    flags=(--undefine _annotated_build --define '_lto_cflags %{nil}')
+fi
+podman exec "$builder" rpmbuild -ba --noclean --define "_topdir $top" \
+    --define '_smp_mflags -j8' "${flags[@]}" "$top/SPECS/mutter.spec" 2>&1 | tee "$out/build.log"
+podman cp "$builder:$top/RPMS" "$out/"
+podman cp "$builder:$top/SRPMS" "$out/"
+(cd "$out" && find RPMS SRPMS -type f -name '*.rpm' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+printf 'RPMs retained at %s\n' "$out"

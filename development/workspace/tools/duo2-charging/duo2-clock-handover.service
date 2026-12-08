@@ -1,0 +1,8 @@
+[Unit]
+Description=Release Surface Duo 2 pb3 boot-held power domains
+After=systemd-udev-trigger.service
+
+[Service]
+Type=oneshot
+ExecStart=/etc/duo2-charging/duo2-clock-handover
+ExecStartPost=/usr/bin/systemctl stop duo2-clock-handover.timer

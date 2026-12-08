@@ -1,0 +1,27 @@
+From 063b09ec166f5b0c9d8cf27d29c6c4fdf17e3d3a Mon Sep 17 00:00:00 2001
+From: Felix <felix@niederer.dev>
+Date: Wed, 2 Dec 2026 17:54:14 +0100
+Subject: [PATCH 12/12] backends/libinput: use the inverse transform for the
+ combined pen
+
+The pen digitizer coordinate frame runs opposite to the display rotation; mapping it with the forward output transform left the pen 180 degrees off after autorotation.
+---
+ src/backends/libinput/connection.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/backends/libinput/connection.cpp b/src/backends/libinput/connection.cpp
+index 329b247d94..3d29dc7107 100644
+--- a/src/backends/libinput/connection.cpp
++++ b/src/backends/libinput/connection.cpp
+@@ -250,7 +250,7 @@ static QPointF tabletToolPosition(TabletToolEvent *event)
+             // so it follows autorotation.
+             const QSize fullDeviceSize = backendOutput->tileInfo()->completeSizeInPixels;
+             const QPointF devicePos = event->transformedPosition(fullDeviceSize);
+-            QPointF pos = backendOutput->transform().map(devicePos, fullDeviceSize) / backendOutput->scale();
++            QPointF pos = backendOutput->transform().inverted().map(devicePos, fullDeviceSize) / backendOutput->scale();
+             if (LogicalOutput *logicalOutput = workspace()->findOutput(backendOutput)) {
+                 const QRectF geo = logicalOutput->geometryF();
+                 pos += geo.topLeft();
+-- 
+2.56.0
+

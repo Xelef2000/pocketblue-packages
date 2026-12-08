@@ -1,0 +1,8 @@
+#!/bin/bash
+# Called inside a private mount namespace by duo2-bt-address.service.
+set -euo pipefail
+umask 077
+point=$(mktemp -d /run/duo2-bt-record.XXXXXXXX)
+trap 'umount "$point" 2>/dev/null || :; rmdir "$point" 2>/dev/null || :' EXIT
+mount -t ext4 -o ro,noload,nosuid,nodev,noexec /dev/disk/by-partlabel/persist "$point"
+/usr/bin/python3 /usr/libexec/duo2-bt-address --record "$point/bluetooth/.bt_nv.bin" --apply

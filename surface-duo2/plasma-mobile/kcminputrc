@@ -1,0 +1,11 @@
+# Surface Duo 2: KWin-only mapping; GNOME's global udev rules stay intact.
+[Libinput][1118][3102][IPTSD Virtual Microsoft D6 left touchscreen 045E:0C1E]
+OutputName=DSI-1
+CalibrationMatrix=1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1
+
+[Libinput][1118][3103][IPTSD Virtual Microsoft D6 right touchscreen 045E:0C1F]
+OutputName=DSI-2
+CalibrationMatrix=1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1
+
+[Libinput][1118][3104][IPTSD Virtual Microsoft Surface Duo 2 Pen 045E:0C20]
+MapToWorkspace=true

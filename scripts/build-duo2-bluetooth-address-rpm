@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+project=$(CDPATH= cd -- "$repo/.." && pwd)
+package="$repo/surface-duo2/bluetooth"
+for file in provision-address.py duo2-bt-address-run duo2-bt-address.service 92-duo2-bt-address.rules README.md test_provision.py; do
+    cmp "$package/$file" "$project/tools/duo2-bluetooth/$file"
+done
+python3 -m unittest discover -s "$package" -p 'test*.py'
+bash -n "$package/duo2-bt-address-run"
+work=$(mktemp -d "${TMPDIR:-/tmp}/duo2-bt-address-rpm.XXXXXXXX")
+rpmbuild -ba --define "_topdir $work" --define "_sourcedir $package" "$package/surface-duo2-bluetooth-address.spec"
+printf '\nBuild directory retained at: %s\n' "$work"

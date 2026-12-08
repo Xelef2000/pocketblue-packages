@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Local noarch binary and source RPMs; does not install or restart the shell.
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+package="$repo/surface-duo2/pen-settings"
+work=$(mktemp -d "${TMPDIR:-/tmp}/duo2-pen-settings-rpm.XXXXXX")
+rpmbuild -ba --define "_topdir $work" --define "_sourcedir $package" \
+    "$package/surface-duo2-pen-settings.spec"
+printf '\nBuild directory retained at: %s\n' "$work"

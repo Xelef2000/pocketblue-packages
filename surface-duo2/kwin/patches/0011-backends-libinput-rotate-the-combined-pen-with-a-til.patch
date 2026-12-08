@@ -1,0 +1,43 @@
+From b5b4d1ead7210a2859d244687bf0fc590aea7253 Mon Sep 17 00:00:00 2001
+From: Felix <felix@niederer.dev>
+Date: Tue, 1 Dec 2026 17:56:13 +0100
+Subject: [PATCH 11/12] backends/libinput: rotate the combined pen with a tiled
+ output
+
+MapToWorkspace ignored the output transform, so the Surface Pen tracked the unrotated frame after autorotation. For a complete tiled output, map the pen's full-device position through the output transform before converting it to global logical coordinates.
+---
+ src/backends/libinput/connection.cpp | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/src/backends/libinput/connection.cpp b/src/backends/libinput/connection.cpp
+index 7e4b59c479..329b247d94 100644
+--- a/src/backends/libinput/connection.cpp
++++ b/src/backends/libinput/connection.cpp
+@@ -240,6 +240,24 @@ static QPointF tabletToolPosition(TabletToolEvent *event)
+ {
+ #ifndef KWIN_BUILD_TESTING
+     if (event->device()->isMapToWorkspace()) {
++        BackendOutput *backendOutput = event->device()->output();
++        if (!backendOutput) {
++            backendOutput = workspace()->activeOutput()->backendOutput();
++        }
++        if (backendOutput && backendOutput->tileInfo() && workspace()->primaryTileGroupOutput(backendOutput)) {
++            // The pen digitizer spans the complete physical panel, not one
++            // tile. Map its full-device position through the output transform
++            // so it follows autorotation.
++            const QSize fullDeviceSize = backendOutput->tileInfo()->completeSizeInPixels;
++            const QPointF devicePos = event->transformedPosition(fullDeviceSize);
++            QPointF pos = backendOutput->transform().map(devicePos, fullDeviceSize) / backendOutput->scale();
++            if (LogicalOutput *logicalOutput = workspace()->findOutput(backendOutput)) {
++                const QRectF geo = logicalOutput->geometryF();
++                pos += geo.topLeft();
++                return QPointF(std::clamp(pos.x(), geo.x(), geo.x() + geo.width() - 1),
++                               std::clamp(pos.y(), geo.y(), geo.y() + geo.height() - 1));
++            }
++        }
+         return workspace()->geometry().topLeft() + event->transformedPosition(workspace()->geometry().size());
+     } else {
+         BackendOutput *backendOutput = event->device()->output();
+-- 
+2.56.0
+

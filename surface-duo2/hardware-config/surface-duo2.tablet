@@ -10,7 +10,9 @@ Height=5
 # The two connectors form one DRM tiled monitor, so standard integrated-display
 # association maps the pen across the complete logical surface and enables the
 # calibration UI.
-IntegratedIn=Display
+# System integration lets Mutter associate this built-in digitizer with the
+# built-in tiled monitor even when EDID/name or physical-size matching fails.
+IntegratedIn=Display;System
 
 [Features]
 Stylus=true

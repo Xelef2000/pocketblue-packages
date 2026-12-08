@@ -1,0 +1,12 @@
+[Unit]
+Description=Provision Surface Duo 2 Bluetooth factory address
+ConditionPathExists=/etc/surface-duo2/enable-bt-address-provision
+After=systemd-udevd.service
+StartLimitIntervalSec=120
+StartLimitBurst=12
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/unshare --mount --propagation private /usr/libexec/duo2-bt-address-run
+Restart=on-failure
+RestartSec=3s

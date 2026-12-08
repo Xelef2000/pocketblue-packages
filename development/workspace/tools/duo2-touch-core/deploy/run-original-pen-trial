@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+mode=${1:---check}
+case "$mode" in
+    --check|--run) ;;
+    *) echo 'usage: run-original-pen-trial [--check|--run]' >&2; exit 2 ;;
+esac
+test "$#" -le 1
+for worker in left right pen; do
+    systemctl is-active --quiet "iptsd-duo2@$worker.service"
+done
+systemctl is-active --quiet surface-duo2-input.target
+# This trial deliberately uses the original pen implementation. A Rust pen
+# override needs its own compositor/lifecycle validation before combined tests.
+systemctl show --property=ExecStart --value iptsd-duo2@pen.service |
+    grep -Fq 'argv[]=/usr/libexec/surface-duo2-input --panel pen ;'
+base=/usr/local/libexec/duo2-rust-touch-original-pen-trial
+"$base/touch-trial" /dev/hidraw0 /var/tmp/duo2-touch-rust-20261110-01 --check 90
+test "$mode" = --run || exit 0
+# Stopping either touch worker can stop the shared target and its pen worker.
+# Explicitly restart original pen before Rust touch opens the controller.
+# The systemd unit restores the complete group on every trial exit path.
+systemctl stop surface-duo2-input.target
+systemctl start iptsd-duo2@pen.service
+systemctl is-active --quiet iptsd-duo2@pen.service
+exec "$base/touch-trial" /dev/hidraw0 /var/tmp/duo2-touch-rust-20261110-01 --emit-trial 90

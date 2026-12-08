@@ -1,0 +1,11 @@
+{
+    "KPackageStructure": "KPackage/GenericQML",
+    "KPlugin": {
+        "Description": "Turn the Surface Duo 2 wireless pen charger on or off",
+        "Icon": "battery-charging",
+        "Id": "org.kde.duo2.quicksetting.pencharging",
+        "License": "MIT",
+        "Name": "Pen charging",
+        "Website": "https://github.com/Xelef2000/pocketblue-packages"
+    }
+}

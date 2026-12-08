@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Duo 2 hover-only test</title>
+<style>
+html,body {background:white;color:#111;margin:0;width:100%;height:100%;overflow:hidden;font:24px sans-serif;touch-action:none}
+#message {position:fixed;left:10%;top:35%;width:30%;pointer-events:none}
+button {position:fixed;left:10%;top:20%;padding:20px;font:24px sans-serif}
+</style>
+<button id="start">Open white hover area</button>
+<div id="message">Keep the pen tip above the glass. Slowly hover across both panels and near their edges. Do not touch the screen or press pen buttons.</div>
+<script>
+document.querySelector('#start').onclick=async()=>{
+  await document.documentElement.requestFullscreen();
+  document.querySelector('#start').remove();
+};
+</script>

@@ -1,0 +1,218 @@
+#!/usr/bin/python3
+"""Opt-in D6 lifecycle; invoked outside systemd-sleep's frozen user slice."""
+import argparse
+import fcntl
+import json
+import math
+from pathlib import Path
+import subprocess
+import time
+
+MARKER = Path('/etc/surface-duo2/enable-experimental-resume')
+STATE = Path('/run/surface-duo2-input-sleep.json')
+SPI = Path('/sys/bus/spi/devices/spi0.0')
+DRIVER = Path('/sys/bus/spi/drivers/spi_hid')
+WORKERS = tuple(f'iptsd-duo2@{panel}.service' for panel in ('left', 'right', 'pen'))
+TARGET = 'surface-duo2-input.target'
+RUST_TARGET = 'duo2-rust-input.target'
+RUST_WORKERS = ('duo2-rust-pen.service', 'duo2-rust-touch.service')
+ORIGINAL_UNITS = (TARGET, *WORKERS)
+RUST_UNITS = (RUST_TARGET, *RUST_WORKERS)
+INPUT_UNITS = (*ORIGINAL_UNITS, *RUST_UNITS)
+PROXY = 'iio-sensor-proxy.service'
+UNITS = (*INPUT_UNITS, PROXY)
+# Match the successful pb3 manual recovery. This is an unbound interval,
+# not a guarantee that a shared regulator has physically powered off.
+REBIND_DELAY = 5
+
+
+def ctl(*args):
+    return subprocess.run(['systemctl', *args], text=True, capture_output=True,
+                          timeout=45, check=True).stdout.strip()
+
+
+def active(state):
+    # Preserve restart intent during a worker's retry delay.
+    return state in ('active', 'activating', 'reloading')
+
+
+def unit_states(units):
+    # One manager round trip, with explicit IDs rather than positional output.
+    output = ctl('show', '--property=Id,ActiveState', *units)
+    states = {}
+    for block in output.split('\n\n'):
+        fields = {}
+        for line in block.splitlines():
+            key, sep, value = line.partition('=')
+            if not sep or key not in ('Id', 'ActiveState') or key in fields:
+                raise RuntimeError('Invalid systemd unit state response')
+            fields[key] = value
+        unit = fields.get('Id')
+        state = fields.get('ActiveState')
+        if (unit not in units or unit in states or state not in
+                ('active', 'activating', 'reloading', 'inactive', 'failed',
+                 'deactivating', 'maintenance', 'refreshing')):
+            raise RuntimeError('Invalid systemd unit state response')
+        states[unit] = state
+    if set(states) != set(units):
+        raise RuntimeError('Incomplete systemd unit state response')
+    return states
+
+
+def identify():
+    compatible = Path('/sys/firmware/devicetree/base/compatible').read_bytes()
+    if b'microsoft,surface-duo2' not in compatible.split(b'\0'):
+        raise RuntimeError('Not a Surface Duo 2')
+
+
+def binding():
+    link = SPI / 'driver'
+    if not link.exists():
+        return False
+    if link.resolve() != DRIVER.resolve():
+        raise RuntimeError('Unexpected SPI driver; refusing rebind')
+    return True
+
+
+def snapshot():
+    states = unit_states(UNITS)
+    units = [u for u in UNITS if active(states[u])]
+    validate_units(units)
+    return {'units': units, 'bound': binding()}
+
+
+def validate_units(units):
+    if not isinstance(units, list) or any(u not in UNITS for u in units):
+        raise RuntimeError('Invalid saved unit list')
+    if any(u in units for u in ORIGINAL_UNITS) and any(u in units for u in RUST_UNITS):
+        raise RuntimeError('Mixed original and Rust readers; recover before suspend')
+
+
+def stop_readers():
+    # Optional Rust units may not be installed on an original-only image.
+    # Also wait for deactivating readers; no open reader may survive a rebind.
+    states = unit_states(INPUT_UNITS)
+    running = [u for u in INPUT_UNITS if states[u] not in ('inactive', 'failed')]
+    if running:
+        ctl('stop', *running)
+
+
+def rebind_wait(state):
+    # CLOCK_BOOTTIME includes suspend; monotonic does not. Old or incomplete
+    # recovery records retain the conservative full delay.
+    stamp = state.get('unbound_boottime')
+    now = time.clock_gettime(time.CLOCK_BOOTTIME)
+    if (type(stamp) not in (int, float) or not math.isfinite(stamp)
+            or stamp < 0 or stamp > now):
+        return REBIND_DELAY
+    return max(0, REBIND_DELAY - (now - stamp))
+
+
+def restore(state):
+    errors = []
+    units = state['units']
+    validate_units(units)
+    if type(state.get('bound')) is not bool:
+        raise RuntimeError('Invalid saved binding state')
+    input_needed = any(u in units for u in INPUT_UNITS)
+    try:
+        if state['bound'] and input_needed:
+            # Rollback can run after a partial stop or previous partial restore.
+            # Never reset the transport while readers are still running.
+            stop_readers()
+            # pre may have failed before unbind, or suspend may have aborted.
+            if binding():
+                (DRIVER / 'unbind').write_text('spi0.0\n')
+                state = {**state, 'unbound_boottime': time.clock_gettime(time.CLOCK_BOOTTIME)}
+            delay = rebind_wait(state)
+            if delay:
+                time.sleep(delay)
+            (DRIVER / 'bind').write_text('spi0.0\n')
+            for _ in range(150):
+                try:
+                    if (SPI / 'ready').read_text().strip() == 'ready':
+                        break
+                except FileNotFoundError:
+                    pass
+                time.sleep(0.1)
+            else:
+                raise RuntimeError('D6 did not become ready after rebind')
+        for unit in WORKERS:
+            if unit in units:
+                ctl('start', unit)
+                time.sleep(4 if unit != WORKERS[-1] else 0)
+        if TARGET in units:
+            ctl('start', TARGET)
+        if RUST_TARGET in units:
+            # The target orders pen before touch and owns failure fallback.
+            ctl('start', RUST_TARGET)
+        else:
+            for unit in RUST_WORKERS:
+                if unit in units:
+                    ctl('start', unit)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        errors.append(str(error))
+    # A D6 failure must not leave sensor recovery unattempted.
+    if PROXY in units:
+        try:
+            ctl('start', PROXY)
+        except subprocess.SubprocessError as error:
+            errors.append(str(error))
+    if errors:
+        raise RuntimeError('; '.join(errors))
+
+
+def run(phase):
+    if phase == 'queue-post':
+        if STATE.exists():
+            # Do not wait: this service is ordered after the suspend service
+            # whose ExecStopPost is currently invoking us.
+            ctl('start', '--no-block', 'surface-duo2-input-resume.service')
+        return
+    if phase == 'pre' and STATE.exists():
+        raise RuntimeError('Unrecovered previous sleep state; refusing another suspend')
+    if phase == 'pre' and not MARKER.exists():
+        return
+    if phase == 'post' and not STATE.exists():
+        return
+    identify()
+    if phase == 'pre':
+        if STATE.exists():
+            raise RuntimeError('Unrecovered previous sleep state; refusing another suspend')
+        state = snapshot()
+        if not state['bound'] and any(u in state['units'] for u in INPUT_UNITS):
+            raise RuntimeError('Active input has no SPI binding; recover before suspend')
+        if state['bound'] and any(u in state['units'] for u in INPUT_UNITS):
+            if (SPI / 'ready').read_text().strip() != 'ready':
+                raise RuntimeError('D6 is not ready; recover before suspend')
+        # Exclusive creation prevents replacing unfinished recovery state.
+        with STATE.open('x') as stream:
+            stream.write(json.dumps(state))
+        try:
+            for unit in UNITS:
+                if unit in state['units']:
+                    ctl('stop', unit)
+            if state['bound'] and any(u in state['units'] for u in INPUT_UNITS):
+                (DRIVER / 'unbind').write_text('spi0.0\n')
+                state['unbound_boottime'] = time.clock_gettime(time.CLOCK_BOOTTIME)
+                # Existing state remains valid if this update is interrupted:
+                # missing timestamp simply incurs the full conservative delay.
+                temporary = STATE.with_suffix('.tmp')
+                temporary.write_text(json.dumps(state))
+                temporary.replace(STATE)
+        except Exception:
+            restore(state)
+            STATE.unlink()
+            raise
+    else:
+        restore(json.loads(STATE.read_text()))
+        STATE.unlink()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('phase', choices=('pre', 'post', 'queue-post'))
+    args = parser.parse_args()
+    with open('/run/surface-duo2-input-sleep.lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        run(args.phase)

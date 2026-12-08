@@ -12,8 +12,8 @@ class KernelCandidate(unittest.TestCase):
         config = (KERNEL / 'fedora.config').read_text()
         spec = (KERNEL / 'kernel-surface-duo2.spec').read_text()
         self.assertIn('CONFIG_NFT_FIB_INET=m', config)
-        self.assertIn('CONFIG_LOCALVERSION="-duo2-pb3"', config)
-        self.assertIn('%global kver 7.2.0-rc7-duo2-pb3', spec)
+        self.assertIn('CONFIG_LOCALVERSION="-duo2-pb4"', config)
+        self.assertIn('%global kver 7.2.0-rc7-duo2-pb4', spec)
         self.assertIn("grep -qx 'CONFIG_NFT_FIB_INET=m' .config", spec)
         self.assertIn('test -s net/netfilter/nft_fib_inet.ko', spec)
 
@@ -36,9 +36,13 @@ class KernelCandidate(unittest.TestCase):
         self.assertEqual((KERNEL / "kernel-r69.config").read_bytes(),
                          (ROOT / "surface-duo2/reference/kernel-r69.config").read_bytes())
 
-    def test_only_consolidated_patch_is_applied(self):
+    def test_baseline_and_probe_fix_are_applied(self):
         spec = (KERNEL / "kernel-surface-duo2.spec").read_text()
         self.assertIn("--fuzz=0 -p1 < %{SOURCE1}", spec)
+        self.assertIn("--fuzz=0 -p1 < %{SOURCE8}", spec)
+        patch = (KERNEL / '0028-spi-hid-defer-probe-irq.patch').read_text()
+        self.assertIn('IRQF_NO_AUTOEN', patch)
+        self.assertIn('+\tenable_irq(spi->irq);', patch)
         self.assertNotIn("%autopatch", spec)
         self.assertNotIn("%post", spec)
         self.assertNotIn("kernel-install add", spec)

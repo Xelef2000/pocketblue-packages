@@ -1,0 +1,7 @@
+[Unit]
+Description=Restore original Surface Duo 2 input after Rust failure
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/duo2-rust-input/rollback
+TimeoutStartSec=60

@@ -1,0 +1,30 @@
+From: Felix <felix@niederer.dev>
+Subject: [PATCH] monitor: match preferred tiled mode to reference timing
+
+A preferred tile mode is only usable for a requested logical monitor mode
+when its refresh rate, refresh-rate mode and flags match that reference.
+Otherwise e.g. a logical 60 Hz mode silently contains preferred 90 Hz CRTCs.
+Keep preferring the preferred mode when it actually matches.
+
+--- a/src/backends/meta-monitor.c
++++ b/src/backends/meta-monitor.c
+@@ -1359,11 +1359,18 @@ find_tiled_crtc_mode (MetaOutput   *output,
+   const MetaOutputInfo *output_info = meta_output_get_info (output);
+   const MetaCrtcModeInfo *reference_crtc_mode_info =
+     meta_crtc_mode_get_info (reference_crtc_mode);
++  const MetaCrtcModeInfo *preferred_crtc_mode_info;
+   MetaCrtcMode *crtc_mode;
+   unsigned int i;
+ 
+   crtc_mode = output_info->preferred_mode;
+-  if (is_crtc_mode_tiled (output, crtc_mode))
++  preferred_crtc_mode_info = meta_crtc_mode_get_info (crtc_mode);
++  if (is_crtc_mode_tiled (output, crtc_mode) &&
++      preferred_crtc_mode_info->refresh_rate ==
++      reference_crtc_mode_info->refresh_rate &&
++      preferred_crtc_mode_info->refresh_rate_mode ==
++      reference_crtc_mode_info->refresh_rate_mode &&
++      preferred_crtc_mode_info->flags == reference_crtc_mode_info->flags)
+     return crtc_mode;
+ 
+   for (i = 0; i < output_info->n_modes; i++)

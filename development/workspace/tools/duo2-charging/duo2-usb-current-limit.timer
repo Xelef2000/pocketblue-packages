@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Surface Duo 2 USB charging limit after boot and reconnect
+
+[Timer]
+OnBootSec=5s
+OnUnitInactiveSec=10s
+AccuracySec=1s
+Unit=duo2-usb-current-limit.service
+
+[Install]
+WantedBy=timers.target

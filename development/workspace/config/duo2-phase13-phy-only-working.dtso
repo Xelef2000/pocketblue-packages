@@ -1,0 +1,17 @@
+/dts-v1/;
+/plugin/;
+
+/*
+ * PHY-only diagnostic overlay for active DTB
+ * 63f06d2e5f9f44a462b904c0db7c22e5acb302ca81b41cd38041790233338dec.
+ * The base has no __symbols__; 0x5a/0x5b are its PM8350B L5/L6 phandles.
+ */
+&{/soc@0/pcie@1c00000} {
+	status = "disabled";
+};
+
+&{/soc@0/phy@1c06000} {
+	vdda-phy-supply = <0x5a>;
+	vdda-pll-supply = <0x5b>;
+	status = "okay";
+};

@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+release_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+for device_path in /sys/class/hidraw/hidraw*/device; do
+    if grep -q '^HID_ID=.*:0000045E:00000C1D$' "$device_path/uevent"; then
+        node=${device_path%/device}
+        node=/dev/${node##*/}
+        exec "$release_dir/pen-daemon" "$node" "${DUO2_PEN_CALIBRATION:-/var/lib/duo2-rust-pen/releases/20261110-01/calibration}" --emit "${DUO2_PEN_HISTORY:-/var/lib/duo2-rust-pen/history}"
+    fi
+done
+echo 'Surface Duo 2 D6 hidraw node unavailable' >&2
+exit 1

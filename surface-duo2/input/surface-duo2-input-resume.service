@@ -1,0 +1,9 @@
+[Unit]
+Description=Restore Surface Duo 2 input after the suspend operation
+After=systemd-suspend.service suspend.target
+ConditionPathExists=/run/surface-duo2-input-sleep.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/surface-duo2-input-sleep post
+TimeoutStartSec=180

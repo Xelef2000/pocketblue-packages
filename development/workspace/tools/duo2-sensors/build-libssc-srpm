@@ -1,0 +1,36 @@
+#!/bin/bash
+# Prepare an isolated source RPM only; do not replace the shared libssc package.
+set -euo pipefail
+umask 077
+if [[ $# != 2 ]]; then echo 'usage: build-libssc-srpm VERIFIED_LIBSSC_TARBALL NEW_OUTPUT_DIR' >&2; exit 2; fi
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+input=$(realpath "$1")
+out=$2
+[[ -f "$input" && ! -L "$1" && ! -e "$out" && ! -L "$out" ]]
+mkdir -m 700 "$out"
+out=$(realpath "$out")
+mkdir "$out/SOURCES" "$out/SPECS" "$out/SRPMS"
+cp "$input" "$out/SOURCES/libssc-0.4.4.tar.gz"
+cp "$root"/pocketblue-packages/common/libssc/*.patch "$out/SOURCES/"
+cp "$root/pocketblue-packages/common/libssc/SHA512SUMS" "$out/SOURCES/"
+(cd "$out/SOURCES" && sha512sum -c SHA512SUMS) > "$out/source-check.log"
+cp "$root/tools/duo2-sensors/libssc-sync-wait.patch" "$out/SOURCES/0006-duo2-sync-wait.patch"
+cp "$root/tools/duo2-sensors/test-sync-wait.c" "$out/SOURCES/test-sync-wait.c"
+python3 - "$root/pocketblue-packages/common/libssc/libssc.spec" "$out/SPECS/libssc.spec" <<'PY'
+from pathlib import Path
+import sys
+s=Path(sys.argv[1]).read_text()
+old='Release:        2%{?dist}'
+assert s.count(old)==1
+s=s.replace(old,'Release:        3.duo2.2%{?dist}')
+anchor='Patch4:         0005-configurable-light-data-type.patch\n'
+assert s.count(anchor)==1
+s=s.replace(anchor,anchor+'Patch5:         0006-duo2-sync-wait.patch\nSource1:        test-sync-wait.c\n')
+anchor='%install\n'
+assert s.count(anchor)==1
+s=s.replace(anchor, '%check\ncc -Wall -Wextra -Wno-unused-parameter -Isrc src/libssc-common.c %{SOURCE1} $(pkg-config --cflags --libs gio-2.0 qmi-glib) -o ./libssc-sync-wait-test\ntimeout 5 ./libssc-sync-wait-test\n\n'+anchor)
+Path(sys.argv[2]).write_text(s)
+PY
+rpmbuild -bs --target aarch64 --define "_topdir $out" "$out/SPECS/libssc.spec" > "$out/srpm-build.log" 2>&1
+(cd "$out/SRPMS" && sha256sum *.src.rpm > SHA256SUMS)
+printf 'Source-only libssc candidate: %s/SRPMS\n' "$out"

@@ -1,0 +1,4 @@
+# Allow the active desktop user to switch only the Surface Duo 2 pen charger.
+# The helper still refuses everything except status/on/off and validates the
+# exact sysfs attribute. Do not widen this to a general sudo rule.
+%wheel ALL=(root) NOPASSWD: /usr/bin/surface-duo2-pen-charger

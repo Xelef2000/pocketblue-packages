@@ -1,0 +1,18 @@
+/dts-v1/;
+/plugin/;
+
+&{/soc@0/pcie@1c00000} {
+	status = "disabled";
+};
+
+&{/soc@0/phy@1c06000} {
+	status = "disabled";
+};
+
+&{/wcn6855-pmu} {
+	status = "disabled";
+};
+
+&{/soc@0/pcie@1c00000/pcie@0/wifi@0} {
+	status = "disabled";
+};

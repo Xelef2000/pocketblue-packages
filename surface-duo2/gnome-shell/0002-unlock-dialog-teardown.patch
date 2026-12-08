@@ -1,0 +1,53 @@
+--- a/js/ui/unlockDialog.js
++++ b/js/ui/unlockDialog.js
+@@ -540,9 +540,9 @@
+             page_size: 1,
+             page_increment: 1,
+         });
+-        this._adjustment.connect('notify::value', () => {
++        this._adjustment.connectObject('notify::value', () => {
+             this._setTransitionProgress(this._adjustment.value);
+-        });
++        }, this);
+ 
+         this._swipeTracker = new SwipeTracker.SwipeTracker(this,
+             Clutter.Orientation.VERTICAL,
+@@ -550,9 +550,10 @@
+             {
+                 name: 'UnlockDialog swipe tracker',
+             });
+-        this._swipeTracker.connect('begin', this._swipeBegin.bind(this));
+-        this._swipeTracker.connect('update', this._swipeUpdate.bind(this));
+-        this._swipeTracker.connect('end', this._swipeEnd.bind(this));
++        this._swipeTracker.connectObject(
++            'begin', this._swipeBegin.bind(this),
++            'update', this._swipeUpdate.bind(this),
++            'end', this._swipeEnd.bind(this), this);
+ 
+         this.connect('scroll-event', (o, event) => {
+             if (this._swipeTracker.canHandleScrollEvent(event))
+@@ -633,8 +634,8 @@
+             this._updateUserSwitchVisibility.bind(this), this);
+ 
+         this._lockdownSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.lockdown'});
+-        this._lockdownSettings.connect('changed::disable-user-switching',
+-            this._updateUserSwitchVisibility.bind(this));
++        this._lockdownSettings.connectObject('changed::disable-user-switching',
++            this._updateUserSwitchVisibility.bind(this), this);
+ 
+         this._user.connectObject(
+             'notify::is-loaded', () => this._updateUserSwitchVisibility(),
+@@ -907,6 +908,13 @@
+     }
+ 
+     _onDestroy() {
++        // Releasing the modal grab can cancel a swipe and emit 'end'.
++        // Disconnect before doing anything that could re-enter the dialog.
++        this._swipeTracker.disconnectObject(this);
++        this._adjustment.disconnectObject(this);
++        this._adjustment.remove_transition('value');
++        this._swipeTracker.destroy();
++
+         this.popModal();
+ 
+         if (this._idleWatchId) {

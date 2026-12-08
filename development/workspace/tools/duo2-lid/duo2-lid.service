@@ -1,0 +1,19 @@
+[Unit]
+Description=Surface Duo 2 Hall lid switch
+BindsTo=surface-duo2-slpi.service
+After=surface-duo2-slpi.service
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/duo2-lid --emit
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

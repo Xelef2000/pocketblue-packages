@@ -1,0 +1,17 @@
+FROM docker.io/library/ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git jq file unzip xz-utils \
+    build-essential cmake ninja-build pkg-config clang llvm \
+    binutils-aarch64-linux-gnu gdb-multiarch qemu-user \
+    patchelf strace ltrace \
+    python3 python3-venv python3-pip python3-unicorn python3-capstone \
+    python3-pyelftools python3-numpy python3-scipy python3-matplotlib \
+    python3-networkx python3-pytest \
+    && dpkg-query -W > /opt/touch-re-packages.tsv \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR=/tmp/matplotlib
+WORKDIR /workspace
+CMD ["sleep", "infinity"]

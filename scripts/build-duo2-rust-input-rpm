@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Build a private ARM64 RPM/SRPM offline; never install or change services."""
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+repo = Path(__file__).resolve().parents[1]
+workspace = repo.parent
+package = repo / 'surface-duo2/rust-input'
+work = Path(tempfile.mkdtemp(prefix='duo2-rust-input-rpm.'))
+source = work / 'surface-duo2-rust-input-0.1.0'
+source.mkdir()
+print(f'Build directory retained at: {work}', flush=True)
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+# Copy Rust code, lockfiles and small checked-in packet test fixtures.
+for crate in ('duo2-touch-core', 'duo2-pen-core'):
+    src = workspace / 'tools' / crate
+    dst = source / 'tools' / crate
+    shutil.copytree(src / 'src', dst / 'src')
+    shutil.copytree(src / 'tests', dst / 'tests')
+    for name in ('Cargo.toml', 'Cargo.lock'):
+        shutil.copy2(src / name, dst / name)
+
+(source / '.cargo').mkdir()
+with (source / '.cargo/config.toml').open('w') as config:
+    run('cargo', 'vendor', '--locked', '--offline',
+        '--manifest-path', 'tools/duo2-pen-core/Cargo.toml',
+        '--sync', 'tools/duo2-touch-core/Cargo.toml', 'vendor', cwd=source, stdout=config)
+
+deploy = source / 'deploy'
+deploy.mkdir()
+for path in (workspace / 'tools/duo2-input/deploy').iterdir():
+    if path.suffix in ('.service', '.target') or path.name in ('run-touch', 'rollback'):
+        text = path.read_text().replace('/usr/local/libexec/', '/usr/libexec/')
+        if path.name in ('duo2-rust-pen.service', 'duo2-rust-touch.service'):
+            text = text.replace('[Service]\n', '[Service]\nEnvironmentFile=/etc/surface-duo2/rust-input.conf\n')
+        (deploy / path.name).write_text(text)
+shutil.copy2(workspace / 'tools/duo2-pen-core/deploy/run-pen', deploy / 'run-pen')
+for name in ('runtime.conf', 'README.md', 'mutter-vendor.conf'):
+    shutil.copy2(package / name, source / name)
+manifest = {str(p.relative_to(source)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(source.rglob('*')) if p.is_file()}
+(source / 'source-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+
+# Validate the actual staged sources, without access to workspace build products.
+for crate in ('duo2-touch-core', 'duo2-pen-core'):
+    run('cargo', 'test', '--frozen', '--manifest-path', f'tools/{crate}/Cargo.toml', '--lib', cwd=source)
+run('cargo', 'test', '--frozen', '--manifest-path', 'tools/duo2-touch-core/Cargo.toml', '--bin', 'touch-trial', cwd=source)
+for crate in ('duo2-touch-core', 'duo2-pen-core'):
+    shutil.rmtree(source / 'tools' / crate / 'target', ignore_errors=True)
+
+archive = work / (source.name + '.tar.gz')
+with tarfile.open(archive, 'w:gz') as tar:
+    tar.add(source, arcname=source.name)
+# Nix supplies the Rust toolchain outside the RPM database. --nodeps skips only
+# RPM BuildRequires accounting; frozen builds still verify all Rust dependencies.
+run('rpmbuild', '-ba', '--nodeps', '--target', 'aarch64',
+    '--define', f'_topdir {work}/rpmbuild', '--define', f'_sourcedir {work}',
+    str(package / 'surface-duo2-rust-input.spec'))
+print(f'Build directory retained at: {work}', flush=True)

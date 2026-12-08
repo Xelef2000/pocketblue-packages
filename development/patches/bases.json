@@ -1,0 +1,29 @@
+{
+  "linux-mainline": {
+    "base_commit": "2f1baf1fc8929e6c48370be543ad028ac7ad4131",
+    "untracked_sources": []
+  },
+  "linux-mainline-clean": {
+    "base_commit": "2f1baf1fc8929e6c48370be543ad028ac7ad4131",
+    "untracked_sources": [
+      "Documentation/devicetree/bindings/input/qcom,pm8350b-haptics.yaml",
+      "drivers/gpu/drm/panel/panel-microsoft-elgin.c",
+      "drivers/hid/spi-hid/Kconfig",
+      "drivers/hid/spi-hid/Makefile",
+      "drivers/hid/spi-hid/spi-hid-core.c",
+      "drivers/hid/spi-hid/spi-hid-core.h",
+      "drivers/hid/spi-hid/spi-hid_trace.h",
+      "drivers/hid/spi-hid/trace.c",
+      "drivers/input/misc/qcom-hv-haptics.c"
+    ]
+  },
+  "mu_andromeda_platforms": {
+    "base_commit": "8303ea1604f3be4167836dfb21f57634db158882",
+    "untracked_sources": [
+      "Platforms/SurfaceDuo2Pkg/Application/TouchDiag/TouchDiag.c",
+      "Platforms/SurfaceDuo2Pkg/Application/TouchDiag/TouchDiag.inf",
+      "Platforms/SurfaceDuo2Pkg/Drivers/DisplayHandoffDxe/DisplayHandoffDxe.c",
+      "Platforms/SurfaceDuo2Pkg/Drivers/DisplayHandoffDxe/DisplayHandoffDxe.inf"
+    ]
+  }
+}

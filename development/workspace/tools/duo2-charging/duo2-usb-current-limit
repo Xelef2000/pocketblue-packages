@@ -1,0 +1,14 @@
+#!/bin/sh
+# Follow the charger firmware's advertised limit; never force a higher current.
+set -eu
+usb=${DUO2_USB_SUPPLY:-/sys/class/power_supply/qcom-battmgr-usb}
+[ -r "$usb/online" ] || exit 0
+[ "$(cat "$usb/online")" = 1 ] || exit 0
+maximum=$(cat "$usb/current_max")
+current=$(cat "$usb/input_current_limit")
+case "$maximum" in ''|*[!0-9]*) exit 0 ;; esac
+case "$current" in ''|*[!0-9]*) exit 0 ;; esac
+[ "$maximum" -gt 0 ] || exit 0
+[ "$current" -ne "$maximum" ] || exit 0
+printf '%s\n' "$maximum" > "$usb/input_current_limit"
+echo "USB input current limit: $current -> $maximum uA"

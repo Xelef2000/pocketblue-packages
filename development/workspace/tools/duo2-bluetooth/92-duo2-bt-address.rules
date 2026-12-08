@@ -1,0 +1,2 @@
+# The service independently checks the exact Duo and Qualcomm UART controller.
+ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="duo2-bt-address.service"

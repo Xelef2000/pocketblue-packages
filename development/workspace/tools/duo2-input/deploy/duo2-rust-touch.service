@@ -1,0 +1,13 @@
+[Unit]
+Description=Surface Duo 2 Rust touch
+PartOf=duo2-rust-input.target
+BindsTo=duo2-rust-pen.service
+After=duo2-rust-pen.service systemd-udevd.service iptsd-duo2@left.service iptsd-duo2@right.service
+Conflicts=iptsd-duo2@left.service iptsd-duo2@right.service
+OnFailure=duo2-rust-input-rollback.service
+AssertPathExists=/etc/surface-duo2/enable-experimental-input
+
+[Service]
+ExecStart=/usr/local/libexec/duo2-rust-input/run-touch
+Restart=no
+TimeoutStopSec=5

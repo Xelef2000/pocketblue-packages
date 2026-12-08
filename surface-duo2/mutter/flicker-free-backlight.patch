@@ -1,0 +1,180 @@
+diff --git a/src/backends/meta-backlight-sysfs-private.h b/src/backends/meta-backlight-sysfs-private.h
+index 9af6405..086333b 100644
+--- a/src/backends/meta-backlight-sysfs-private.h
++++ b/src/backends/meta-backlight-sysfs-private.h
+@@ -31,5 +31,6 @@ G_DECLARE_FINAL_TYPE (MetaBacklightSysfs,
+ 
+ META_EXPORT_TEST
+ MetaBacklightSysfs * meta_backlight_sysfs_new (MetaBackend           *backend,
++                                               MetaMonitor           *monitor,
+                                                const MetaOutputInfo  *output_info,
+                                                GError               **error);
+diff --git a/src/backends/meta-backlight-sysfs.c b/src/backends/meta-backlight-sysfs.c
+index 62e45bb..2dc84bd 100644
+--- a/src/backends/meta-backlight-sysfs.c
++++ b/src/backends/meta-backlight-sysfs.c
+@@ -20,8 +20,11 @@
+ #include "backends/meta-backlight-sysfs-private.h"
+ 
+ #include <glib.h>
++#include <math.h>
+ 
+ #include "backends/meta-backend-private.h"
++#include "backends/meta-color-device.h"
++#include "backends/meta-color-manager.h"
+ #include "backends/meta-launcher.h"
+ #include "backends/meta-udev.h"
+ #include "backends/meta-monitor-private.h"
+@@ -37,6 +40,9 @@ struct _MetaBacklightSysfs
+   char *device_name;
+   char *device_path;
+   char *brightness_path;
++
++  MetaMonitor *monitor;
++  int flicker_free_min;
+ };
+ 
+ G_DEFINE_FINAL_TYPE (MetaBacklightSysfs,
+@@ -60,6 +66,22 @@ meta_backlight_sysfs_update (MetaBacklightSysfs *backlight)
+ 
+   brightness_raw = g_ascii_strtoll (contents, NULL, 0);
+ 
++  if (backlight->flicker_free_min > 0 &&
++      brightness_raw == backlight->flicker_free_min)
++    {
++      MetaBackend *backend =
++        meta_backlight_get_backend (META_BACKLIGHT (backlight));
++      MetaColorManager *color_manager =
++        meta_backend_get_color_manager (backend);
++      MetaColorDevice *color_device =
++        meta_color_manager_get_color_device (color_manager,
++                                             backlight->monitor);
++      float factor =
++        meta_color_device_get_reference_luminance_factor (color_device);
++
++      brightness_raw = roundf (brightness_raw * factor);
++    }
++
+   meta_backlight_get_brightness_info (META_BACKLIGHT (backlight),
+                                       &brightness_min, &brightness_max);
+ 
+@@ -158,16 +180,37 @@ meta_backlight_sysfs_set_brightness (MetaBacklight       *backlight,
+ {
+   MetaBacklightSysfs *backlight_sysfs = META_BACKLIGHT_SYSFS (backlight);
+   g_autoptr (GTask) task = NULL;
++  int hardware_brightness = brightness_target;
+ 
+   task = g_task_new (backlight_sysfs, cancellable, callback, user_data);
+   g_task_set_task_data (task, GINT_TO_POINTER (brightness_target), NULL);
+ 
++  if (backlight_sysfs->flicker_free_min > 0)
++    {
++      MetaBackend *backend = meta_backlight_get_backend (backlight);
++      MetaColorManager *color_manager =
++        meta_backend_get_color_manager (backend);
++      MetaColorDevice *color_device =
++        meta_color_manager_get_color_device (color_manager,
++                                             backlight_sysfs->monitor);
++      float factor = 1.0f;
++
++      if (brightness_target < backlight_sysfs->flicker_free_min)
++        {
++          hardware_brightness = backlight_sysfs->flicker_free_min;
++          factor = (float) brightness_target /
++                   backlight_sysfs->flicker_free_min;
++        }
++
++      meta_color_device_set_reference_luminance_factor (color_device, factor);
++    }
++
+   if (backlight_sysfs->session_proxy)
+     {
+       meta_dbus_login1_session_call_set_brightness (backlight_sysfs->session_proxy,
+                                                     "backlight",
+                                                     backlight_sysfs->device_name,
+-                                                    brightness_target,
++                                                    hardware_brightness,
+                                                     cancellable,
+                                                     on_login1_brightness_set,
+                                                     g_steal_pointer (&task));
+@@ -175,7 +218,7 @@ meta_backlight_sysfs_set_brightness (MetaBacklight       *backlight,
+   else
+     {
+       meta_backlight_sysfs_set_brightness_helper (backlight_sysfs,
+-                                                  brightness_target,
++                                                  hardware_brightness,
+                                                   g_steal_pointer (&task));
+     }
+ }
+@@ -299,6 +342,7 @@ get_session_proxy (MetaBackend *backend)
+ 
+ MetaBacklightSysfs *
+ meta_backlight_sysfs_new (MetaBackend           *backend,
++                          MetaMonitor           *monitor,
+                           const MetaOutputInfo  *output_info,
+                           GError               **error)
+ {
+@@ -312,6 +356,8 @@ meta_backlight_sysfs_new (MetaBackend           *backend,
+   g_autofree char *device_path = NULL;
+   gboolean is_internal;
+   int min, max;
++  const char *flicker_free_min_str;
++  int flicker_free_min = 0;
+ 
+   is_internal = meta_output_info_is_builtin (output_info);
+ 
+@@ -328,6 +374,21 @@ meta_backlight_sysfs_new (MetaBackend           *backend,
+   if (!get_backlight_info (backlight_device, &min, &max, error))
+     return NULL;
+ 
++  flicker_free_min_str =
++    g_udev_device_get_property (backlight_device,
++                                "ID_BACKLIGHT_FLICKER_FREE_MIN");
++  if (flicker_free_min_str)
++    {
++      flicker_free_min = g_ascii_strtoll (flicker_free_min_str, NULL, 10);
++      if (flicker_free_min <= min || flicker_free_min >= max)
++        {
++          g_warning ("Ignoring invalid flicker-free minimum %d for %s",
++                     flicker_free_min,
++                     g_udev_device_get_name (backlight_device));
++          flicker_free_min = 0;
++        }
++    }
++
+   device_name = g_strdup (g_udev_device_get_name (backlight_device));
+ 
+   device_path =
+@@ -356,6 +417,8 @@ meta_backlight_sysfs_new (MetaBackend           *backend,
+   backlight->device_name = g_steal_pointer (&device_name);
+   backlight->device_path = g_steal_pointer (&device_path);
+   backlight->brightness_path = g_steal_pointer (&brightness_path);
++  backlight->monitor = monitor;
++  backlight->flicker_free_min = flicker_free_min;
+ 
+   g_signal_connect_object (udev, "backlight-changed",
+                            G_CALLBACK (on_backlight_changed), backlight, 0);
+diff --git a/src/backends/native/meta-output-kms.c b/src/backends/native/meta-output-kms.c
+index 01159c7..1b6932d 100644
+--- a/src/backends/native/meta-output-kms.c
++++ b/src/backends/native/meta-output-kms.c
+@@ -437,6 +437,7 @@ meta_output_kms_create_backlight (MetaOutput  *output,
+                                                     orig_ref_white);
+ 
+   backlight_sysfs = meta_backlight_sysfs_new (backend,
++                                              monitor,
+                                               output_info,
+                                               &local_error);
+ 
+diff --git a/src/tests/meta-monitor-test-utils.c b/src/tests/meta-monitor-test-utils.c
+index 0b22d87..f51b087 100644
+--- a/src/tests/meta-monitor-test-utils.c
++++ b/src/tests/meta-monitor-test-utils.c
+@@ -883,6 +883,7 @@ meta_create_test_setup (MetaBackend          *backend,
+                                                         NULL);
+ 
+           backlight = META_BACKLIGHT (meta_backlight_sysfs_new (backend,
++                                                                NULL,
+                                                                 output_info,
+                                                                 NULL));
+           g_assert_nonnull (backlight);

@@ -1,0 +1,131 @@
+diff --git a/src/backends/meta-backlight-sysfs.c b/src/backends/meta-backlight-sysfs.c
+index 2dc84bd..c7a3bd4 100644
+--- a/src/backends/meta-backlight-sysfs.c
++++ b/src/backends/meta-backlight-sysfs.c
+@@ -43,6 +43,7 @@ struct _MetaBacklightSysfs
+ 
+   MetaMonitor *monitor;
+   int flicker_free_min;
++  guint hybrid_brightness_idle_id;
+ };
+ 
+ G_DEFINE_FINAL_TYPE (MetaBacklightSysfs,
+@@ -172,38 +173,12 @@ on_login1_brightness_set (GObject      *source_object,
+ }
+ 
+ static void
+-meta_backlight_sysfs_set_brightness (MetaBacklight       *backlight,
+-                                     int                  brightness_target,
+-                                     GCancellable        *cancellable,
+-                                     GAsyncReadyCallback  callback,
+-                                     gpointer             user_data)
++set_hardware_brightness (MetaBacklightSysfs *backlight_sysfs,
++                         int                 hardware_brightness,
++                         GTask              *the_task)
+ {
+-  MetaBacklightSysfs *backlight_sysfs = META_BACKLIGHT_SYSFS (backlight);
+-  g_autoptr (GTask) task = NULL;
+-  int hardware_brightness = brightness_target;
+-
+-  task = g_task_new (backlight_sysfs, cancellable, callback, user_data);
+-  g_task_set_task_data (task, GINT_TO_POINTER (brightness_target), NULL);
+-
+-  if (backlight_sysfs->flicker_free_min > 0)
+-    {
+-      MetaBackend *backend = meta_backlight_get_backend (backlight);
+-      MetaColorManager *color_manager =
+-        meta_backend_get_color_manager (backend);
+-      MetaColorDevice *color_device =
+-        meta_color_manager_get_color_device (color_manager,
+-                                             backlight_sysfs->monitor);
+-      float factor = 1.0f;
+-
+-      if (brightness_target < backlight_sysfs->flicker_free_min)
+-        {
+-          hardware_brightness = backlight_sysfs->flicker_free_min;
+-          factor = (float) brightness_target /
+-                   backlight_sysfs->flicker_free_min;
+-        }
+-
+-      meta_color_device_set_reference_luminance_factor (color_device, factor);
+-    }
++  g_autoptr (GTask) task = the_task;
++  GCancellable *cancellable = g_task_get_cancellable (task);
+ 
+   if (backlight_sysfs->session_proxy)
+     {
+@@ -223,6 +198,66 @@ meta_backlight_sysfs_set_brightness (MetaBacklight       *backlight,
+     }
+ }
+ 
++static gboolean
++set_hybrid_brightness_idle (gpointer user_data)
++{
++  GTask *task = G_TASK (user_data);
++  MetaBacklightSysfs *backlight_sysfs = g_task_get_source_object (task);
++  MetaBacklight *backlight = META_BACKLIGHT (backlight_sysfs);
++  int brightness_target = GPOINTER_TO_INT (g_task_get_task_data (task));
++  int hardware_brightness = brightness_target;
++  MetaBackend *backend = meta_backlight_get_backend (backlight);
++  MetaColorManager *color_manager = meta_backend_get_color_manager (backend);
++  MetaColorDevice *color_device =
++    meta_color_manager_get_color_device (color_manager,
++                                         backlight_sysfs->monitor);
++  float factor = 1.0f;
++
++  backlight_sysfs->hybrid_brightness_idle_id = 0;
++
++  if (brightness_target < backlight_sysfs->flicker_free_min)
++    {
++      hardware_brightness = backlight_sysfs->flicker_free_min;
++      factor = (float) brightness_target / backlight_sysfs->flicker_free_min;
++    }
++
++  meta_color_device_set_reference_luminance_factor (color_device, factor);
++  set_hardware_brightness (backlight_sysfs,
++                           hardware_brightness,
++                           g_object_ref (task));
++
++  return G_SOURCE_REMOVE;
++}
++
++static void
++meta_backlight_sysfs_set_brightness (MetaBacklight       *backlight,
++                                     int                  brightness_target,
++                                     GCancellable        *cancellable,
++                                     GAsyncReadyCallback  callback,
++                                     gpointer             user_data)
++{
++  MetaBacklightSysfs *backlight_sysfs = META_BACKLIGHT_SYSFS (backlight);
++  g_autoptr (GTask) task = NULL;
++
++  task = g_task_new (backlight_sysfs, cancellable, callback, user_data);
++  g_task_set_task_data (task, GINT_TO_POINTER (brightness_target), NULL);
++
++  if (backlight_sysfs->flicker_free_min > 0)
++    {
++      g_assert (backlight_sysfs->hybrid_brightness_idle_id == 0);
++      backlight_sysfs->hybrid_brightness_idle_id =
++        g_idle_add_full (G_PRIORITY_DEFAULT_IDLE,
++                         set_hybrid_brightness_idle,
++                         g_steal_pointer (&task),
++                         g_object_unref);
++      return;
++    }
++
++  set_hardware_brightness (backlight_sysfs,
++                           brightness_target,
++                           g_steal_pointer (&task));
++}
++
+ static int
+ meta_backlight_sysfs_set_brightness_finish (MetaBacklight  *backlight,
+                                             GAsyncResult   *result,
+@@ -238,6 +273,7 @@ meta_backlight_sysfs_dispose (GObject *object)
+ {
+   MetaBacklightSysfs *backlight = META_BACKLIGHT_SYSFS (object);
+ 
++  g_clear_handle_id (&backlight->hybrid_brightness_idle_id, g_source_remove);
+   g_clear_object (&backlight->device);
+   g_clear_pointer (&backlight->device_name, g_free);
+   g_clear_pointer (&backlight->device_path, g_free);

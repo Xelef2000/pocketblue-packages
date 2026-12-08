@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+release_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# Pen owns creation of the shared proximity lock on a fresh boot.
+attempt=0
+while [ ! -e /run/iptsd-duo2-pen.lock ]; do
+    systemctl is-active --quiet duo2-rust-pen.service
+    attempt=$((attempt + 1))
+    test "$attempt" -le 10
+    sleep 1
+done
+for device_path in /sys/class/hidraw/hidraw*/device; do
+    if grep -q '^HID_ID=.*:0000045E:00000C1D$' "$device_path/uevent"; then
+        node=${device_path%/device}
+        exec "$release_dir/touch-daemon" "/dev/${node##*/}" "${DUO2_TOUCH_PROFILE:-/var/lib/duo2-rust-input/touch}" --daemon 0
+    fi
+done
+echo 'Surface Duo 2 D6 hidraw node unavailable' >&2
+exit 1

@@ -1,0 +1,42 @@
+From: Felix <felix@niederer.dev>
+Subject: [PATCH] HID: spi-hid: defer probe IRQ until reset is released
+
+Probe currently enables the IRQ before powering up and asserting reset.
+This allows asynchronous input reads and reset work to race the initial
+power/reset sequence. Match the existing recovery path by keeping the IRQ
+disabled until the device has left reset. Do not clear pending interrupts
+after release: the descriptor handshake may already have signalled one.
+
+Candidate for the Duo 2 reconstructed driver; boot validation is pending.
+The board uses a falling-edge IRQ, so retained delivery of the reset response
+must be checked on hardware rather than assumed from a level-trigger model.
+
+--- a/drivers/hid/spi-hid/spi-hid-core.c
++++ b/drivers/hid/spi-hid/spi-hid-core.c
+@@ -1811,13 +1811,12 @@ static int spi_hid_probe(struct spi_device *spi)
+ 	INIT_WORK(&shid->refresh_device_work, spi_hid_refresh_device_work);
+ 	INIT_WORK(&shid->error_work, spi_hid_error_work);
+ 
+-	irqflags = irq_get_trigger_type(spi->irq) | IRQF_ONESHOT;
++	irqflags = irq_get_trigger_type(spi->irq) | IRQF_ONESHOT |
++		   IRQF_NO_AUTOEN;
+ 	ret = request_threaded_irq(spi->irq, NULL, spi_hid_dev_irq, irqflags,
+ 			dev_name(&spi->dev), shid);
+ 	if (ret)
+ 		goto err1;
+-	else
+-		shid->irq_enabled = true;
+ 
+ 	ret = spi_hid_power_up(shid);
+ 	if (ret) {
+@@ -1837,6 +1836,10 @@ static int spi_hid_probe(struct spi_device *spi)
+ 		goto err1;
+ 	}
+ 
++	/* No input reads may race VDD enable or the reset pulse. */
++	shid->irq_enabled = true;
++	enable_irq(spi->irq);
++
+ 	dev_err(dev, "%s: d3 -> %s\n", __func__,
+ 			spi_hid_power_mode_string(shid->power_state));
+ 

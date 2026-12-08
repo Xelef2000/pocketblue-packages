@@ -1,0 +1,12 @@
+[Unit]
+Description=Surface Duo 2 Rust pen
+PartOf=duo2-rust-input.target
+Conflicts=iptsd-duo2@pen.service
+After=systemd-udevd.service iptsd-duo2@pen.service
+OnFailure=duo2-rust-input-rollback.service
+AssertPathExists=/etc/surface-duo2/enable-experimental-input
+
+[Service]
+ExecStart=/usr/local/libexec/duo2-rust-input/run-pen
+Restart=no
+TimeoutStopSec=5

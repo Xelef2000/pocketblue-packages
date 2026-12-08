@@ -1,6 +1,6 @@
 Name:           surface-duo2-sensors
 Version:        0.1
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Gated Surface Duo 2 sensor service integration
 License:        MIT
 URL:            https://github.com/Xelef2000/pocketblue-packages
@@ -11,8 +11,10 @@ Source3:        iio-sensor-proxy.conf
 Source4:        ssc-hinge-iio.conf
 Source5:        99-surface-duo2-sensors.rules
 Source6:        README.md
+Source7:        surface-duo2-sensors.cil
 BuildArch:      noarch
 BuildRequires:  systemd-rpm-macros
+%selinux_requires_min
 Requires:       python3 systemd-udev
 Requires:       hexagonrpcd-surface-duo2 >= 0.4.0-1
 Requires:       iio-sensor-proxy-surface-duo2 >= 3.9-1
@@ -39,6 +41,13 @@ install -Dm755 %{SOURCE2} %{buildroot}%{_libexecdir}/surface-duo2-identify
 install -Dm644 %{SOURCE3} %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/duo2.conf
 install -Dm644 %{SOURCE4} %{buildroot}%{_unitdir}/ssc-hinge-iio.service.d/duo2.conf
 install -Dm644 %{SOURCE5} %{buildroot}%{_udevrulesdir}/99-surface-duo2-sensors.rules
+install -Dm644 %{SOURCE7} %{buildroot}%{_datadir}/selinux/packages/surface-duo2-sensors.cil
+
+%post
+%selinux_modules_install %{_datadir}/selinux/packages/surface-duo2-sensors.cil
+
+%postun
+%selinux_modules_uninstall surface-duo2-sensors
 
 %files
 %doc README.md
@@ -48,7 +57,11 @@ install -Dm644 %{SOURCE5} %{buildroot}%{_udevrulesdir}/99-surface-duo2-sensors.r
 %{_libexecdir}/surface-duo2-remoteproc-state
 %{_libexecdir}/surface-duo2-identify
 %{_udevrulesdir}/99-surface-duo2-sensors.rules
+%{_datadir}/selinux/packages/surface-duo2-sensors.cil
 
 %changelog
+* Fri Sep 25 2026 Felix <felix@niederer.dev> - 0.1-2
+- Allow confined sensor proxy access to its QRTR sockets
+
 * Tue Sep 22 2026 Felix <felix@niederer.dev> - 0.1-1
 - Add gated sensor lifecycle with persistent registry and device-scoped rules

@@ -1,0 +1,21 @@
+--- a/src/libssc-common.c
++++ b/src/libssc-common.c
+@@ -52,9 +52,17 @@
+ ssc_common_wait_sync_context (SyncContext *ctx) {
+ 	g_mutex_lock (&ctx->mutex);
+ 	while (!ctx->finished) {
++		gboolean dispatched;
+ 		g_mutex_unlock (&ctx->mutex);
+-		g_main_context_iteration (g_main_context_default (), FALSE);
++		dispatched = g_main_context_iteration (g_main_context_default (), FALSE);
+ 		g_mutex_lock (&ctx->mutex);
++		/* The completion may come from a different thread.  A blocking
++		 * main-context iteration alone would not necessarily wake for it.
++		 * Wait briefly only when there is no main-context work, and keep
++		 * the existing unbounded completion semantics. */
++		if (!dispatched && !ctx->finished)
++			g_cond_wait_until (&ctx->condition, &ctx->mutex,
++			                   g_get_monotonic_time () + 10000);
+ 	}
+ 	g_mutex_unlock (&ctx->mutex);
+ }

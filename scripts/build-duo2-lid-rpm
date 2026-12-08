@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Run in an ARM64 Fedora builder with the device libssc-devel installed.
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+package="$repo/surface-duo2/lid"
+work=$(mktemp -d "${TMPDIR:-/tmp}/duo2-lid-rpm.XXXXXX")
+rpmbuild -ba --define "_topdir $work" --define "_sourcedir $package" \
+    "$package/surface-duo2-lid.spec"
+printf '\nBuild directory retained at: %s\n' "$work"
